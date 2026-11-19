@@ -30,7 +30,7 @@ function chars (n, c) {
   return out.join('')
 }
 
-function padDerecha (s, w) { return s + chars(Math.max(0, w - s.length)) }
+function padDerecha (s, w) { return chars(Math.max(0, w - s.length), ' ') + s }
 function padCentrado (s, w) { const l = Math.max(0, Math.floor((w - s.length) / 2)); return chars(l, ' ') + s }
 function moneda (cents, simbolo) { return `${simbolo} ${(cents / 100).toFixed(2)}` }
 
@@ -167,6 +167,7 @@ function ticketVentaHtml (datos) {
     <div>Pagado: ${moneda(datos.recibido, simbolo)}</div>
     ${datos.cambio > 0 ? `<div>Cambio: ${moneda(datos.cambio, simbolo)}</div>` : ''}
     <div>Metodo: ${esc(datos.metodo_pago)}</div>
+    ${datos.monto_fiado > 0 ? `<div>Fiado: ${esc(datos.deudor_dni ?? datos.fiador_dni ?? '-')} · A cuenta: ${moneda(datos.monto_fiado, simbolo)}</div>` : ''}
     <div class="cent"><br>${esc(s.pie_ticket || '')}</div>
   </body></html>`
 }

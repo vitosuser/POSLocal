@@ -14,7 +14,7 @@ async function buscarHistorial () {
   const desde = $('#h-desde').value || undefined
   const hasta = $('#h-hasta').value || undefined
   const estado = $('#h-estado').value || undefined
-  const r = await window.api.ventas.listar({ desde, hasta, estado })
+  const r = await window.api.ventas.listar({ desde, hasta, estado, sinItems: true })
   if (!r.ok) { toast(r.error, 'error'); return }
   renderHistorial(r.datos, { desde, hasta })
 }
@@ -58,7 +58,7 @@ function renderHistorial (ventas, rango) {
       <td class="mono">${v.id}</td>
       <td>${esc(f)}</td>
       <td>${esc(v.metodo_pago || '—')}${fiadoTag}</td>
-      <td class="num">${v.items.length}</td>
+      <td class="num">${v.cant_items != null ? v.cant_items : (v.items ? v.items.length : 0)}</td>
       <td class="num"><strong>${fmtMoneda(v.total)}</strong></td>
       <td><span class="estado-chip ${v.estado}">${v.estado === 'completada' ? 'Completada' : 'Anulada'}</span></td>
       <td class="acciones"><button type="button" class="btn btn-small">Ver</button></td>`

@@ -6,9 +6,13 @@ let stockActual = null
 let stockNuevo = false
 
 function initStock () {
+  let buscarTimer = null
   $('#buscar-stock').addEventListener('input', (e) => {
-    stockFiltro = e.target.value.trim()
-    renderStock()
+    clearTimeout(buscarTimer)
+    buscarTimer = setTimeout(() => {
+      stockFiltro = e.target.value.trim()
+      renderStock()
+    }, 25)
   })
   $('#solo-bajo-stock').addEventListener('change', (e) => {
     stockSoloBajo = e.target.checked

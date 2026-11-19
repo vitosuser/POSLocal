@@ -12,7 +12,11 @@ function imprimirPorRed (host, port, buffer, timeoutMs = 8000) {
     }, timeoutMs)
 
     sock.on('connect', () => {
-      sock.write(buffer, () => sock.end())
+      sock.end(buffer, () => {
+        clearTimeout(timer)
+        sock.setTimeout(0)
+        resolve({ ok: true })
+      })
     })
     sock.on('end', () => {
       clearTimeout(timer)

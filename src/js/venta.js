@@ -16,6 +16,7 @@ const OJO_CERRADO = '<svg viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 
 // espera el "burst" del escaner antes de decidir si es un codigo completo
 let sugerenciasLista = []
 let sugerenciaIdx = 0
+let busquedaTimer = null
 
 function initVenta () {
   const input = $('#buscador-venta')
@@ -24,9 +25,10 @@ function initVenta () {
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); moverSugerencia(1); return }
     if (e.key === 'ArrowUp') { e.preventDefault(); moverSugerencia(-1); return }
-    if (e.key === 'Escape') { ocultarSugerencias(); return }
+    if (e.key === 'Escape') { clearTimeout(busquedaTimer); ocultarSugerencias(); return }
     if (e.key === 'Enter') {
       e.preventDefault()
+      clearTimeout(busquedaTimer)
       const activa = sugerenciaActiva()
       if (!$('#sugerencias').classList.contains('oculto') && activa) {
         agregar(activa)
@@ -39,8 +41,13 @@ function initVenta () {
 
   input.addEventListener('input', () => {
     const valor = input.value.trim()
+    clearTimeout(busquedaTimer)
     if (!valor) { ocultarSugerencias(); return }
-    buscarEnCache(valor).then(l => l.length ? mostrarSugerencias(l) : ocultarSugerencias())
+    busquedaTimer = setTimeout(() => {
+      const q = input.value.trim()
+      if (!q) { ocultarSugerencias(); return }
+      buscarEnCache(q).then(l => l.length ? mostrarSugerencias(l) : ocultarSugerencias())
+    }, 50)
   })
 
   btnNuevo.addEventListener('click', () => abrirModalProducto())
@@ -153,9 +160,13 @@ function cerrarPestana (i) {
   activarPestana(Math.min(i, Venta.pestanas.length - 1))
 }
 
+function totalLinea (item) {
+  return Math.round(item.cantidad * item.producto.precio)
+}
+
 function totalPestana (tab) {
   let t = 0, n = 0
-  tab.carrito.forEach(item => { t += item.cantidad * item.producto.precio; n += item.cantidad })
+  tab.carrito.forEach(item => { t += totalLinea(item); n += item.cantidad })
   return { total: t, cantidad: n }
 }
 
@@ -230,9 +241,12 @@ async function manejarEntrada (valor) {
 async function agregarPorCodigo (codigo) {
   const enCarrito = Venta.carrito.get(codigo)
   if (enCarrito) { incrementar(codigo, 1); return true }
-  const r = await window.api.productos.obtener(codigo)
-  if (!r.ok || !r.datos) return false
-  const p = r.datos
+  let p = App.productosPorCodigo && App.productosPorCodigo.get(codigo)
+  if (!p) {
+    const r = await window.api.productos.obtener(codigo)
+    if (!r.ok || !r.datos) return false
+    p = r.datos
+  }
   if (!p.activo) { toast(`"${p.nombre}" está desactivado`, 'error'); return true }
   agregar(p)
   return true
@@ -325,7 +339,7 @@ function renderCarrito () {
   let cantidad = 0
 
   Venta.carrito.forEach((item, codigo) => {
-    const linea = item.cantidad * item.producto.precio
+    const linea = totalLinea(item)
     total += linea
     cantidad += item.cantidad
 
@@ -375,7 +389,8 @@ function limpiarCarrito () {
 function revincularCarrito () {
   (Venta.pestanas.length ? Venta.pestanas : [{ carrito: Venta.carrito, nombre: 'Venta' }]).forEach(tab => {
     tab.carrito.forEach((item, codigo) => {
-      const fresco = App.productosCache.find(p => p.codigo_barras === codigo)
+      const fresco = (App.productosPorCodigo && App.productosPorCodigo.get(codigo)) ||
+        App.productosCache.find(p => p.codigo_barras === codigo)
       if (!fresco) {
         tab.carrito.delete(codigo)
         toast(`"${item.producto.nombre}" ya no existe y se quitó de "${tab.nombre || 'la venta'}"`, 'error')
@@ -390,7 +405,7 @@ function revincularCarrito () {
 
 function totalCarrito () {
   let t = 0
-  Venta.carrito.forEach(item => { t += item.cantidad * item.producto.precio })
+  Venta.carrito.forEach(item => { t += totalLinea(item) })
   return t
 }
 
@@ -538,14 +553,8 @@ async function confirmarCobro () {
     limpiarCarrito()
     actualizarVentasDelDia()
     await cargarProductos()
-
-    // impresión (solo si está configurada)
-    const est = await window.api.impresora.estado()
-    if (est.ok && est.datos.papel !== 'desactivada') {
-      const imp = await window.api.impresora.imprimirVenta(r.datos.ventaId)
-      if (imp.ok) toast('Ticket impreso ✓')
-      else toast(`Venta guardada, pero no se imprimió: ${imp.error}`, 'error')
-    }
+    revincularCarrito()
+    renderPestanas()
 
     if (r.datos.cambio > 0) {
       $('#cambio-venta-id').textContent = r.datos.ventaId
@@ -555,6 +564,18 @@ async function confirmarCobro () {
       toast(`Venta N° ${r.datos.ventaId} a fiado ✓ (${fmtMoneda(r.datos.monto_fiado)} a cuenta)`)
     } else {
       toast(`Venta N° ${r.datos.ventaId} registrada ✓`)
+    }
+
+    // impresión en segundo plano: nunca bloquea al cajero ni el modal de vuelto
+    if ((App.settings.imp_papel || 'desactivada') !== 'desactivada') {
+      window.api.impresora.imprimirVenta(r.datos.ventaId).then(imp => {
+        if (imp && imp.ok && imp.datos && imp.datos.ok === false && imp.datos.error) {
+          imp = { ok: false, error: imp.datos.error }
+        }
+        if (imp && !imp.ok) {
+          toast(`Venta guardada, pero no se imprimió: ${imp.error}`, 'error')
+        }
+      }).catch(() => {})
     }
   } catch (e) {
     toast((e && e.message) || 'Error al confirmar la venta', 'error')

@@ -8,9 +8,13 @@ let productoEditando = null // codigo_barras original mientras se edita
 function initProductos () {
   $('#btn-nuevo-producto').addEventListener('click', () => abrirModalProducto())
   $('#btn-guardar-producto').addEventListener('click', guardarProductoForm)
+  let buscarTimer = null
   $('#buscar-productos').addEventListener('input', (e) => {
-    productosFiltro = e.target.value.trim()
-    renderProductos()
+    clearTimeout(buscarTimer)
+    buscarTimer = setTimeout(() => {
+      productosFiltro = e.target.value.trim()
+      renderProductos()
+    }, 25)
   })
   const filtroCategoria = $('#filtro-categoria-productos')
   if (filtroCategoria) {
@@ -67,6 +71,7 @@ function abrirModalProducto (codigoPrecargado = '') {
   $('#p-categoria').value = ''
   $('#p-marca').value = ''
   $('#p-stock').value = ''
+  delete $('#p-stock').dataset.original
   $('#p-stock-minimo').value = ''
   $('#p-precio').value = ''
   $('#p-costo').value = ''
@@ -83,6 +88,7 @@ function editarProducto (p) {
   $('#p-categoria').value = p.categoria || ''
   $('#p-marca').value = p.marca || ''
   $('#p-stock').value = p.stock
+  $('#p-stock').dataset.original = String(p.stock)
   $('#p-stock-minimo').value = p.stock_minimo
   $('#p-precio').value = p.precio / 100
   $('#p-costo').value = p.costo / 100
@@ -92,12 +98,14 @@ function editarProducto (p) {
 }
 
 async function guardarProductoForm () {
+  const stockInput = $('#p-stock')
+  const stockCambiado = !productoEditando || stockInput.value !== stockInput.dataset.original
   const datos = {
     codigo_barras: $('#p-codigo').value.trim(),
     nombre: $('#p-nombre').value.trim(),
     categoria: $('#p-categoria').value.trim(),
     marca: $('#p-marca').value.trim(),
-    stock: $('#p-stock').value,
+    stock: stockCambiado ? stockInput.value : undefined,
     stock_minimo: $('#p-stock-minimo').value,
     precio: aCentavos($('#p-precio').value),
     costo: aCentavos($('#p-costo').value),

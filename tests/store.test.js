@@ -216,3 +216,60 @@ test('anular una venta no afecta a las demas', () => {
   assert.equal(vb.total, 1000)
   db.close()
 })
+
+test('items repetidos en crearVenta consolidan stock y rechazan sobreventa', () => {
+  const db = openDb(tempDir())
+  store.guardarProducto(db, { codigo_barras: 'r1', nombre: 'Prod R', precio: 1000, stock: 5 })
+  // 3 + 3 = 6 > 5 -> debe fallar
+  assert.throws(() => store.crearVenta(db, {
+    items: [{ codigo: 'r1', cantidad: 3 }, { codigo: 'r1', cantidad: 3 }]
+  }), /Stock insuficiente/)
+  assert.equal(store.obtenerProducto(db, 'r1').stock, 5, 'el stock no se toca si falla')
+
+  // 2 + 2 = 4 <= 5 -> consolida y deja stock = 1
+  const v = store.crearVenta(db, {
+    items: [{ codigo: 'r1', cantidad: 2 }, { codigo: 'r1', cantidad: 2 }]
+  })
+  assert.equal(v.total, 4000)
+  assert.equal(store.obtenerProducto(db, 'r1').stock, 1)
+  db.close()
+})
+
+test('editar stock en guardarProducto registra movimiento y renombrar migra historial', () => {
+  const db = openDb(tempDir())
+  store.guardarProducto(db, { codigo_barras: 'm1', nombre: 'Prod M', precio: 500, stock: 10 })
+  store.crearVenta(db, { items: [{ codigo: 'm1', cantidad: 2 }] })
+  // editar stock de 8 a 15 desde guardarProducto -> genera movimiento de ajuste (+7)
+  store.guardarProducto(db, { codigo_barras: 'm1', nombre: 'Prod M', precio: 500, stock: 15 })
+  let movs = store.movimientosStock(db, 'm1')
+  assert.equal(movs.length, 2)
+  assert.equal(movs[0].tipo, 'ajuste')
+  assert.equal(movs[0].cantidad, 7)
+
+  // renombrar m1 -> m2 migra movimientos y ventas_items, e impide eliminar m2
+  store.guardarProducto(db, { codigo_original: 'm1', codigo_barras: 'm2', nombre: 'Prod M', precio: 500 })
+  assert.equal(store.movimientosStock(db, 'm2').length, 2)
+  assert.throws(() => store.eliminarProducto(db, 'm2'), /ventas asociadas/)
+  db.close()
+})
+
+test('filtros de fecha usan idx_ventas_fecha y listarVentas soporta sinItems', () => {
+  const db = openDb(tempDir())
+  store.guardarProducto(db, { codigo_barras: 'idx1', nombre: 'I', precio: 100, stock: 10 })
+  store.crearVenta(db, { items: [{ codigo: 'idx1', cantidad: 2 }], metodo_pago: 'Efectivo', fecha: '2026-08-10 15:30:00' })
+
+  const plan = db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM ventas WHERE fecha_hora >= date(?) AND fecha_hora < date(?, '+1 day')`)
+    .all('2026-08-10', '2026-08-10')
+  assert.ok(plan.some(r => /idx_ventas_fecha/.test(r.detail)), `no usa indice: ${JSON.stringify(plan)}`)
+
+  const lista = store.listarVentas(db, { desde: '2026-08-10', hasta: '2026-08-10', sinItems: true })
+  assert.equal(lista.length, 1)
+  assert.equal(lista[0].cant_items, 1)
+  assert.equal(lista[0].items, undefined)
+
+  const tot = store.totalesDelDia(db, { desde: '2026-08-10', hasta: '2026-08-10' })
+  assert.equal(tot.cantidad, 1)
+  assert.equal(tot.total, 200)
+  assert.equal(tot.porMetodo.Efectivo, 200)
+  db.close()
+})

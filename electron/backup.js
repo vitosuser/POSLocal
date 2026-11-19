@@ -39,6 +39,13 @@ function ejecutarBackup (db, carpeta, tags = '') {
         res.facturas = destinoFacturas
       }
     } catch (_) { /* el backup de la base ya esta hecho; no fallar por las facturas */ }
+    try {
+      const viejos = fs.readdirSync(carpeta).filter(f => /^vitpos-backup-.*\.db$/.test(f)).sort().reverse().slice(30)
+      for (const f of viejos) {
+        fs.rmSync(path.join(carpeta, f), { force: true })
+        fs.rmSync(path.join(carpeta, f.replace('vitpos-backup-', 'vitpos-facturas-').replace(/\.db$/, '')), { recursive: true, force: true })
+      }
+    } catch (_) {}
     return res
   } catch (e) {
     return { ok: false, error: `Error al hacer el backup: ${e.message}` }

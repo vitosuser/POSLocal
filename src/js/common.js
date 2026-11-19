@@ -6,6 +6,7 @@ const $$ = (sel, el) => Array.from((el || document).querySelectorAll(sel))
 const App = {
   settings: {},
   productosCache: [],
+  productosPorCodigo: new Map(),
   deudoresCache: [],
   proveedoresCache: [],
   atajos: {},
@@ -354,7 +355,10 @@ function manejarAtajos (e) {
 
 async function cargarProductos () {
   const r = await window.api.productos.listar()
-  if (r.ok) App.productosCache = r.datos
+  if (r.ok) {
+    App.productosCache = r.datos
+    App.productosPorCodigo = new Map(r.datos.map(p => [p.codigo_barras, p]))
+  }
   return App.productosCache
 }
 
@@ -412,6 +416,13 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.ctrlKey && e.key.toLowerCase() === 'f') {
     e.preventDefault()
-    $('#buscar-productos').focus()
+    const destino = {
+      venta: '#buscador-venta',
+      productos: '#buscar-productos',
+      stock: '#buscar-stock',
+      deudores: '#buscar-deudores'
+    }[App.seccionActual] || '#buscar-productos'
+    const el = $(destino)
+    if (el) el.focus()
   }
 })

@@ -28,6 +28,10 @@ function obtenerProducto (db, codigo) {
 }
 
 function guardarProducto (db, datos) {
+  return transaccion(db, () => guardarProductoTx(db, datos))
+}
+
+function guardarProductoTx (db, datos) {
   const codigo = String(datos.codigo_barras || '').trim()
   const nombre = String(datos.nombre || '').trim()
   if (!codigo) throw new Error('El codigo de barras es obligatorio')
@@ -44,12 +48,14 @@ function guardarProducto (db, datos) {
     }
   }
 
-  const existente = obtenerProducto(db, codigo)
+  // en un renombrado, los valores por defecto salen de la fila original
+  const existente = filaOriginal || obtenerProducto(db, codigo)
 
   const precio = centsValido(datos.precio, 'precio', existente ? existente.precio : 0)
   const costo = centsValido(datos.costo, 'costo', existente ? existente.costo : 0)
   const stock = numValido(datos.stock, 'stock', existente ? existente.stock : 0)
   const stockMinimo = numValido(datos.stock_minimo, 'stock minimo', existente ? existente.stock_minimo : 0)
+  const stockPrevio = existente ? Number(existente.stock) : null
   if (stock < 0) throw new Error('El stock no puede ser negativo')
   if (stockMinimo < 0) throw new Error('El stock mínimo no puede ser negativo')
   const categoria = String(datos.categoria || '').trim()
@@ -59,6 +65,10 @@ function guardarProducto (db, datos) {
   if (filaOriginal) {
     db.prepare(`UPDATE productos SET codigo_barras=?, nombre=?, categoria=?, marca=?, precio=?, costo=?, stock=?, stock_minimo=?, activo=?, actualizado_en=? WHERE codigo_barras=?`)
       .run(codigo, nombre, categoria, marca, precio, costo, stock, stockMinimo, activo, isoLocal(), original)
+    // mantener vinculado el historial (ventas, movimientos, compras) al nuevo codigo
+    for (const tabla of ['ventas_items', 'stock_movimientos', 'compras_items']) {
+      db.prepare(`UPDATE ${tabla} SET codigo_barras = ? WHERE codigo_barras = ?`).run(codigo, original)
+    }
   } else if (existente) {
     db.prepare(`UPDATE productos SET nombre=?, categoria=?, marca=?, precio=?, costo=?, stock=?, stock_minimo=?, activo=?, actualizado_en=? WHERE codigo_barras=?`)
       .run(nombre, categoria, marca, precio, costo, stock, stockMinimo, activo, isoLocal(), codigo)
@@ -66,6 +76,15 @@ function guardarProducto (db, datos) {
     db.prepare(`INSERT INTO productos (codigo_barras, nombre, categoria, marca, precio, costo, stock, stock_minimo, activo)
                 VALUES (?,?,?,?,?,?,?,?,?)`)
       .run(codigo, nombre, categoria, marca, precio, costo, stock, stockMinimo, activo)
+  }
+  // todo cambio de stock desde el formulario queda auditado
+  if (stockPrevio !== null) {
+    const delta = Number((stock - stockPrevio).toFixed(3))
+    if (delta !== 0) {
+      db.prepare(`INSERT INTO stock_movimientos (codigo_barras, tipo, cantidad, stock_resultante, nota, fecha)
+                  VALUES (?,?,?,?,?,?)`)
+        .run(codigo, 'ajuste', delta, stock, 'Edición de producto', isoLocal())
+    }
   }
   return obtenerProducto(db, codigo)
 }
@@ -89,13 +108,27 @@ function crearVenta (db, datos) {
   if (!items.length) throw new Error('No hay productos en la venta')
 
   return transaccion(db, () => {
+    // consolidar por codigo: si el mismo producto viene en varias lineas,
+    // se valida el stock contra la cantidad total y se descuenta una sola vez
+    const consolidados = new Map()
+    const getProdNombre = db.prepare('SELECT nombre FROM productos WHERE codigo_barras = ?')
+    for (const it of items) {
+      const cod = String(it && it.codigo != null ? it.codigo : '').trim()
+      const cant = Number(it && it.cantidad)
+      if (!(cant > 0) || !Number.isFinite(cant)) {
+        const p = getProdNombre.get(cod)
+        throw new Error(`Cantidad invalida para "${p ? p.nombre : cod}"`)
+      }
+      consolidados.set(cod, (consolidados.get(cod) || 0) + cant)
+    }
+    const getProd = db.prepare('SELECT * FROM productos WHERE codigo_barras = ?')
     const filas = []
     let subtotal = 0
-    for (const it of items) {
-      const p = obtenerProducto(db, it.codigo)
-      if (!p) throw new Error(`Producto no encontrado: ${it.codigo}`)
+    for (const [codigo, cantidadTotal] of consolidados) {
+      const p = getProd.get(codigo)
+      if (!p) throw new Error(`Producto no encontrado: ${codigo}`)
       if (!p.activo) throw new Error(`El producto "${p.nombre}" esta desactivado`)
-      const cantidad = Number(it.cantidad)
+      const cantidad = Number(Number(cantidadTotal).toFixed(3))
       if (!(cantidad > 0) || !Number.isFinite(cantidad)) {
         throw new Error(`Cantidad invalida para "${p.nombre}"`)
       }
@@ -182,15 +215,21 @@ function adjuntarNombresFiadores (db, ventas) {
   }
 }
 
-function listarVentas (db, { desde, hasta, estado } = {}) {
+function listarVentas (db, { desde, hasta, estado, sinItems = false } = {}) {
   const conds = []
   const params = []
-  if (desde) { conds.push(`date(fecha_hora) >= date(?)`); params.push(desde) }
-  if (hasta) { conds.push(`date(fecha_hora) <= date(?)`); params.push(hasta) }
-  if (estado) { conds.push(`estado = ?`); params.push(estado) }
+  // rango sobre la columna cruda para que SQLite use idx_ventas_fecha
+  if (desde) { conds.push(`v.fecha_hora >= date(?)`); params.push(desde) }
+  if (hasta) { conds.push(`v.fecha_hora < date(?, '+1 day')`); params.push(hasta) }
+  if (estado) { conds.push(`v.estado = ?`); params.push(estado) }
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : ''
-  const ventas = db.prepare(`SELECT * FROM ventas ${where} ORDER BY id DESC`).all(...params)
+  const ventas = db.prepare(`SELECT v.*, (SELECT COUNT(*) FROM ventas_items i WHERE i.venta_id = v.id) AS cant_items
+                             FROM ventas v ${where} ORDER BY v.id DESC`).all(...params)
   if (!ventas.length) return ventas
+  if (sinItems) {
+    adjuntarNombresFiadores(db, ventas)
+    return ventas
+  }
   const ids = ventas.map(v => v.id)
   const placeholders = ids.map(() => '?').join(',')
   const items = db.prepare(`SELECT * FROM ventas_items WHERE venta_id IN (${placeholders}) ORDER BY id`).all(...ids)
@@ -235,12 +274,18 @@ function anularVenta (db, id) {
 }
 
 function totalesDelDia (db, { desde, hasta } = {}) {
-  const ventas = listarVentas(db, { desde, hasta, estado: 'completada' })
-  const res = { cantidad: ventas.length, total: 0, porMetodo: {} }
-  for (const v of ventas) {
-    res.total += v.total
-    const m = v.metodo_pago
-    res.porMetodo[m] = (res.porMetodo[m] || 0) + v.total
+  // agregado en SQL: no hace falta traer ventas ni items para sumar
+  const conds = [`estado = 'completada'`]
+  const params = []
+  if (desde) { conds.push(`fecha_hora >= date(?)`); params.push(desde) }
+  if (hasta) { conds.push(`fecha_hora < date(?, '+1 day')`); params.push(hasta) }
+  const filas = db.prepare(`SELECT metodo_pago, COUNT(*) AS n, COALESCE(SUM(total), 0) AS t
+                            FROM ventas WHERE ${conds.join(' AND ')} GROUP BY metodo_pago`).all(...params)
+  const res = { cantidad: 0, total: 0, porMetodo: {} }
+  for (const f of filas) {
+    res.cantidad += Number(f.n)
+    res.total += Number(f.t)
+    res.porMetodo[f.metodo_pago] = Number(f.t)
   }
   return res
 }
@@ -422,8 +467,8 @@ function eliminarProveedor (db, id) {
 function listarCompras (db, { desde, hasta, proveedor_id, soloSinFactura = false } = {}) {
   const conds = []
   const params = []
-  if (desde) { conds.push(`date(c.fecha) >= date(?)`); params.push(desde) }
-  if (hasta) { conds.push(`date(c.fecha) <= date(?)`); params.push(hasta) }
+  if (desde) { conds.push(`c.fecha >= date(?)`); params.push(desde) }
+  if (hasta) { conds.push(`c.fecha < date(?, '+1 day')`); params.push(hasta) }
   if (proveedor_id !== undefined && proveedor_id !== null && proveedor_id !== '') {
     conds.push(`c.proveedor_id = ?`); params.push(Number(proveedor_id))
   }
@@ -519,14 +564,16 @@ function guardarCompra (db, datos) {
 function eliminarCompra (db, id) {
   const compra = db.prepare('SELECT * FROM compras WHERE id = ?').get(Number(id))
   if (!compra) throw new Error('Compra no encontrada')
+  transaccion(db, () => {
+    db.prepare('DELETE FROM compras_items WHERE compra_id = ?').run(compra.id)
+    db.prepare('DELETE FROM compras WHERE id = ?').run(compra.id)
+  })
   if (compra.factura_archivo) {
     try {
       const fs = require('fs')
       if (fs.existsSync(compra.factura_archivo)) fs.unlinkSync(compra.factura_archivo)
     } catch (_) {}
   }
-  db.prepare('DELETE FROM compras_items WHERE compra_id = ?').run(compra.id)
-  db.prepare('DELETE FROM compras WHERE id = ?').run(compra.id)
   return { ok: true }
 }
 
@@ -589,7 +636,7 @@ function indiceDiaSemana (fechaStr) {
 function totalesPeriodo (db, desde, hasta) {
   const row = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS t
                           FROM ventas WHERE estado='completada'
-                          AND date(fecha_hora) >= date(?) AND date(fecha_hora) <= date(?)`)
+                          AND fecha_hora >= date(?) AND fecha_hora < date(?, '+1 day')`)
     .get(desde, hasta)
   return { ventas: Number(row.n), facturado: Number(row.t) }
 }

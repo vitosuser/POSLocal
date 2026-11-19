@@ -14,7 +14,9 @@ function registrarIpc (ctx) {
   const { db, app } = ctx
 
   const enviarBuffer = async (settings, buffer) => {
-    const modo = settings.imp_tipo_conexion
+    const modo = settings.imp_papel === 'serie' || settings.imp_papel === 'red'
+      ? settings.imp_papel
+      : settings.imp_tipo_conexion
     if (modo === 'red') {
       return red.imprimirPorRed(settings.imp_ip, settings.imp_puerto_red, buffer)
     }

@@ -757,3 +757,16 @@ test('cerrar pestana conserva las demas y nunca queda sin pestanas', async () =>
     assert.equal(document.querySelectorAll('#carrito-body tr').length, 0)
   } finally { dom.window.close() }
 })
+
+test('totalCarrito redondea por linea igual que el backend con cantidades decimales', async () => {
+  const { dom } = await cargarApp()
+  try {
+    const total = dom.window.eval(`
+      Venta.carrito.clear();
+      Venta.carrito.set('X', { producto: { codigo_barras: 'X', nombre: 'X', precio: 101, stock: 10 }, cantidad: 0.5 });
+      Venta.carrito.set('Y', { producto: { codigo_barras: 'Y', nombre: 'Y', precio: 101, stock: 10 }, cantidad: 0.5 });
+      totalCarrito();
+    `)
+    assert.equal(total, 102, 'cada linea de 0.5 * 101 redondea a 51 -> total 102')
+  } finally { dom.window.close() }
+})

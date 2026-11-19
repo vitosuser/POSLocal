@@ -35,6 +35,25 @@ test('genera ticket de venta en ESC/POS', () => {
   assert.ok(!texto.includes('ñ'))   // "papelón" -> "papelon"
   assert.ok(texto.includes('papelon'))
   assert.match(texto, /TOTAL/)
+  // padDerecha alinea a 32 columnas (58mm)
+  const lineaSub = texto.split('\n').find(l => l.includes('Subtotal:'))
+  assert.equal(lineaSub.length, 32)
+  assert.ok(lineaSub.startsWith(' '))
+})
+
+test('ticket HTML incluye datos de fiado cuando corresponde', () => {
+  const html = ticket.ticketVentaHtml({
+    settings,
+    ventaId: 11,
+    fecha: '2026-08-16 12:00:00',
+    operador: 'Vito',
+    items: [{ nombre: 'Prod', cantidad: 1, precio_unitario: 1000, total_linea: 1000 }],
+    subtotal: 1000, descuento: 0, total: 1000,
+    recibido: 400, cambio: 0, metodo_pago: 'Efectivo',
+    es_fiado: 1, deudor_dni: '30111222', monto_fiado: 600
+  })
+  assert.match(html, /Fiado: 30111222/)
+  assert.match(html, /6\.00/)
 })
 
 test('red: error claro cuando no hay IP configurada', async () => {
