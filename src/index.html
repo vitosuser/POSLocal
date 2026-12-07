@@ -145,6 +145,7 @@
             <select id="filtro-categoria-productos" class="filtro-categoria" title="Filtrar por categoría">
               <option value="">Todas las categorías</option>
             </select>
+            <button id="btn-categorias" class="btn" type="button">Categorías</button>
             <button id="btn-nuevo-producto" class="btn btn-primary">+ Nuevo producto</button>
           </div>
         </header>
@@ -412,7 +413,7 @@
             <label>Pago por defecto
               <select name="metodo_pago_default">
                 <option>Efectivo</option><option>Débito</option><option>Crédito</option>
-                <option>Transferencia</option><option>QR</option><option>Mercado Pago</option>
+                <option>Transferencia</option><option>QR</option>
               </select>
             </label>
           </div>
@@ -542,7 +543,7 @@
   </div>
 
   <!-- ===================== MODALS ===================== -->
-  <div class="modal-overlay oculto" id="modal-producto">
+  <div class="modal-overlay modal-fijo oculto" id="modal-producto">
     <div class="modal">
       <header class="modal-header">
         <h2 id="modal-producto-titulo">Nuevo producto</h2>
@@ -581,6 +582,16 @@
             <input id="p-stock-minimo" type="number" step="0.001" min="0">
           </label>
         </div>
+        <label class="check check-peso">
+          <input id="p-por-peso" type="checkbox">
+          <span><strong>Producto suelto (se vende por peso)</strong> — el precio es por kg. Al venderlo se
+            ingresan los <strong>gramos</strong> (o el monto) y se calcula el otro dato.</span>
+        </label>
+        <label class="check check-peso">
+          <input id="p-controla-stock" type="checkbox" checked>
+          <span><strong>Contabilizar stock</strong> — desmarcalo si no querés llevar el stock de este producto
+            (no se descuenta al vender ni da alertas).</span>
+        </label>
         <label class="campo-ancho">Estado
           <select id="p-activo">
             <option value="1">Activo (se vende)</option>
@@ -595,35 +606,37 @@
     </div>
   </div>
 
-  <div class="modal-overlay oculto" id="modal-cobro">
-    <div class="modal">
+  <div class="modal-overlay modal-fijo oculto" id="modal-cobro">
+    <div class="modal modal-cobro">
       <header class="modal-header">
         <h2>Cobrar venta</h2>
-        <button class="modal-close" data-cerrar="modal-cobro">&times;</button>
+        <button class="modal-close" data-cerrar="modal-cobro" type="button">&times;</button>
       </header>
       <div class="modal-body">
         <div class="cobro-total-grande" id="modal-total">$ 0,00</div>
-        <label>Método de pago
-          <select id="c-metodo-pago"></select>
-        </label>
-        <label>Descuento
-          <div style="display:flex;gap:6px">
+        <div class="cobro-metodos" id="c-metodos"></div>
+        <select id="c-metodo-pago" class="oculto"></select>
+        <div id="cobro-recibido-bloque" class="cobro-bloque">
+          <label><span id="c-recibido-etq">Recibido</span>
+            <input id="c-recibido" type="number" step="0.01" min="0" class="input-grande">
+          </label>
+          <div class="cobro-rapido" id="cobro-rapido"></div>
+        </div>
+        <div class="cambio-box" id="cambio-box">
+          <span id="c-cambio-etq">Cambio</span>
+          <strong id="c-cambio">$ 0,00</strong>
+        </div>
+        <details class="cobro-extra" id="cobro-extra">
+          <summary>Descuento</summary>
+          <div style="display:flex;gap:6px;margin-top:8px">
             <input id="c-descuento" type="number" step="0.01" min="0" placeholder="0,00" style="flex:1">
             <select id="c-descuento-tipo" style="width:110px">
               <option value="monto">Monto $</option>
               <option value="porcentaje">% Porc.</option>
             </select>
           </div>
-        </label>
-        <label>Recibido
-          <input id="c-recibido" type="number" step="0.01" min="0">
-        </label>
-        <div class="cobro-rapido" id="cobro-rapido"></div>
-        <div class="cambio-box" id="cambio-box">
-          <span>Cambio</span>
-          <strong id="c-cambio">$ 0,00</strong>
-        </div>
-        <div class="fiado-box" id="fiado-box" style="margin-top:12px;border-top:1px dashed #ccc;padding-top:10px">
+        </details>
+        <div class="fiado-box" id="fiado-box">
           <label class="check"><input id="c-es-fiado" type="checkbox"> <span>Registrar fiado (falta dinero)</span></label>
           <div id="fiado-campos" class="oculto">
             <label>Deudor
@@ -648,13 +661,73 @@
         </div>
       </div>
       <footer class="modal-footer">
-        <button class="btn btn-flat" data-cerrar="modal-cobro">Cancelar</button>
-        <button class="btn btn-primary btn-big" id="btn-confirmar-cobro">Confirmar y cobrar</button>
+        <button class="btn btn-flat" data-cerrar="modal-cobro" type="button">Cancelar (Esc)</button>
+        <button class="btn btn-primary btn-big" id="btn-confirmar-cobro" type="button">Confirmar y cobrar (Enter)</button>
       </footer>
     </div>
   </div>
 
-  <div class="modal-overlay oculto" id="modal-ajuste-stock">
+  <div class="modal-overlay modal-fijo oculto" id="modal-peso">
+    <div class="modal modal-sm">
+      <header class="modal-header">
+        <h2 id="peso-titulo">Producto por kilo</h2>
+        <button class="modal-close" data-cerrar="modal-peso" type="button">&times;</button>
+      </header>
+      <div class="modal-body">
+        <div id="peso-info" class="estado-info"></div>
+        <div class="peso-modo" id="peso-modo">
+          <button type="button" class="metodo-btn seleccionado" data-modo="g">Por gramos</button>
+          <button type="button" class="metodo-btn" data-modo="monto">Por monto ($)</button>
+        </div>
+        <label><span id="peso-etq">Gramos</span>
+          <input id="peso-valor" type="number" step="1" min="0" class="input-grande" autocomplete="off">
+        </label>
+        <div class="cobro-rapido" id="peso-rapidos"></div>
+        <div class="cambio-box">
+          <span id="peso-res-etq">Total</span>
+          <strong id="peso-resultado">$ 0,00</strong>
+        </div>
+      </div>
+      <footer class="modal-footer">
+        <button class="btn btn-flat" data-cerrar="modal-peso" type="button">Cancelar (Esc)</button>
+        <button class="btn btn-primary btn-big" id="btn-peso-ok" type="button">Agregar (Enter)</button>
+      </footer>
+    </div>
+  </div>
+
+  <div class="modal-overlay modal-fijo oculto" id="modal-categorias">
+    <div class="modal">
+      <header class="modal-header">
+        <h2>Categorías</h2>
+        <button class="modal-close" data-cerrar="modal-categorias" type="button">&times;</button>
+      </header>
+      <div class="modal-body">
+        <p class="hint">Cambiá el nombre y tocá <strong>Guardar</strong>. Si usás el nombre de otra categoría,
+           se unen. Dejándolo vacío, los productos quedan sin categoría.</p>
+        <div id="categorias-lista"></div>
+      </div>
+      <footer class="modal-footer">
+        <button class="btn btn-primary" data-cerrar="modal-categorias" type="button">Listo</button>
+      </footer>
+    </div>
+  </div>
+
+  <div class="modal-overlay oculto" id="modal-confirmar">
+    <div class="modal modal-sm">
+      <header class="modal-header">
+        <h2 id="confirmar-titulo">Confirmar</h2>
+      </header>
+      <div class="modal-body">
+        <p id="confirmar-msg" class="confirmar-msg"></p>
+      </div>
+      <footer class="modal-footer">
+        <button class="btn btn-flat" id="btn-confirmar-no" type="button">Cancelar</button>
+        <button class="btn btn-primary" id="btn-confirmar-si" type="button">Aceptar</button>
+      </footer>
+    </div>
+  </div>
+
+  <div class="modal-overlay modal-fijo oculto" id="modal-ajuste-stock">
     <div class="modal modal-sm">
       <header class="modal-header">
         <h2 id="mj-titulo">Ajuste de stock</h2>
@@ -722,7 +795,7 @@
     </div>
   </div>
 
-  <div class="modal-overlay oculto" id="modal-deudor">
+  <div class="modal-overlay modal-fijo oculto" id="modal-deudor">
     <div class="modal modal-sm">
       <header class="modal-header">
         <h2 id="deudor-modal-titulo">Nuevo deudor</h2>
@@ -747,7 +820,7 @@
     </div>
   </div>
 
-  <div class="modal-overlay oculto" id="modal-pago-deudor">
+  <div class="modal-overlay modal-fijo oculto" id="modal-pago-deudor">
     <div class="modal modal-sm">
       <header class="modal-header">
         <h2 id="fp-titulo">Ajustar deuda</h2>
@@ -769,7 +842,7 @@
     </div>
   </div>
 
-  <div class="modal-overlay oculto" id="modal-proveedor">
+  <div class="modal-overlay modal-fijo oculto" id="modal-proveedor">
     <div class="modal modal-sm">
       <header class="modal-header">
         <h2 id="proveedor-modal-titulo">Nuevo proveedor</h2>
@@ -796,7 +869,7 @@
     </div>
   </div>
 
-  <div class="modal-overlay oculto" id="modal-compra">
+  <div class="modal-overlay modal-fijo oculto" id="modal-compra">
     <div class="modal">
       <header class="modal-header">
         <h2 id="compra-modal-titulo">Nueva compra</h2>

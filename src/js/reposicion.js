@@ -286,7 +286,7 @@ async function verFacturaActual () {
 
 async function eliminarCompraActual () {
   if (!compraDetalle) return
-  if (!confirm(`¿Eliminar la compra N° ${compraDetalle.id}? Se borrará también su factura adjunta.`)) return
+  if (!await confirmar(`¿Eliminar la compra N° ${compraDetalle.id}? Se borrará también su factura adjunta.`, { peligro: true })) return
   const r = await window.api.compras.eliminar(compraDetalle.id)
   if (!r.ok) { toast(r.error, 'error'); return }
   toast('Compra eliminada')

@@ -36,6 +36,20 @@ function fmtStock (n) {
   return String(Math.round(n * 1000) / 1000)
 }
 
+// false si el producto no lleva control de stock (sueltos, servicios)
+function controlaStock (p) {
+  return !(p && (p.controla_stock === 0 || p.controla_stock === false))
+}
+
+// cantidad con unidad: "2,5 kg" para productos por peso, "3" para el resto
+function fmtCantidad (producto, n) {
+  const v = Math.round((Number(n) || 0) * 1000) / 1000
+  if (producto && producto.por_peso) {
+    return `${v.toLocaleString('es-AR', { maximumFractionDigits: 3 })} kg`
+  }
+  return fmtStock(v)
+}
+
 function esc (s) {
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -203,8 +217,9 @@ function esCampoEditable (el) {
 
 function refocusVenta () {
   if (App.seccionActual !== 'venta' || hayModalAbierto()) return
-  // no robar foco si el usuario ya está en un campo editable
-  if (esCampoEditable(document.activeElement)) return
+  // no robar foco si el usuario ya está en un campo editable (visible)
+  const activo = document.activeElement
+  if (esCampoEditable(activo) && activo.offsetParent !== null) return
   setTimeout(() => {
     const b = $('#buscador-venta')
     if (b) b.focus()
@@ -260,6 +275,47 @@ function mostrarSeccion (nombre) {
 function modalAbrir (id) { $(`#${id}`).classList.remove('oculto') }
 function modalCerrar (id) {
   $(`#${id}`).classList.add('oculto')
+  refocusVenta()
+}
+
+// ---------- confirmacion propia ----------
+// Reemplaza a window.confirm: el dialogo nativo de Electron en Windows deja la
+// ventana sin foco de teclado (hay que minimizar/maximizar para volver a escribir).
+let confirmarResolver = null
+
+function confirmar (mensaje, opciones = {}) {
+  if (confirmarResolver) resolverConfirmar(false)
+  $('#confirmar-titulo').textContent = opciones.titulo || 'Confirmar'
+  $('#confirmar-msg').textContent = mensaje
+  const si = $('#btn-confirmar-si')
+  si.textContent = opciones.aceptar || 'Aceptar'
+  si.className = 'btn ' + (opciones.peligro ? 'btn-danger' : 'btn-primary')
+  $('#btn-confirmar-no').textContent = opciones.cancelar || 'Cancelar'
+  return new Promise(resolve => {
+    confirmarResolver = resolve
+    modalAbrir('modal-confirmar')
+    setTimeout(() => si.focus(), 20)
+  })
+}
+
+function resolverConfirmar (valor) {
+  const r = confirmarResolver
+  confirmarResolver = null
+  const m = $('#modal-confirmar')
+  if (m) m.classList.add('oculto')
+  if (r) r(valor)
+  refocusVenta()
+}
+
+function confirmarAbierto () {
+  const m = $('#modal-confirmar')
+  return !!(m && !m.classList.contains('oculto'))
+}
+
+// cierra un overlay; el de confirmacion se resuelve como "cancelar"
+function cerrarOverlay (m) {
+  if (m.id === 'modal-confirmar') { resolverConfirmar(false); return }
+  m.classList.add('oculto')
   refocusVenta()
 }
 
@@ -383,14 +439,42 @@ async function cargarProveedores () {
 function initCommon () {
   $$('.nav-item').forEach(b => b.addEventListener('click', () => mostrarSeccion(b.dataset.seccion)))
   $$('[data-cerrar]').forEach(b => b.addEventListener('click', () => modalCerrar(b.dataset.cerrar)))
-  $$('.modal-overlay').forEach(m => m.addEventListener('click', (e) => {
-    if (e.target === m) { m.classList.add('oculto'); refocusVenta() }
-  }))
+  // Click fuera del popup: solo cierra los informativos y solo si el click
+  // empezo Y termino en el fondo (arrastrar desde adentro no cierra nada).
+  // Los formularios (producto, cobro, etc.) llevan .modal-fijo: solo se cierran con Cancelar.
+  $$('.modal-overlay').forEach(m => {
+    let apretoEnFondo = false
+    m.addEventListener('mousedown', (e) => { apretoEnFondo = e.target === m })
+    m.addEventListener('click', (e) => {
+      if (e.target === m && apretoEnFondo && !m.classList.contains('modal-fijo')) cerrarOverlay(m)
+      apretoEnFondo = false
+    })
+  })
+  // el foco no sale del popup abierto: Tab y Shift+Tab dan la vuelta
+  window.addEventListener('keydown', atraparTab)
+  $('#btn-confirmar-si').addEventListener('click', () => resolverConfirmar(true))
+  $('#btn-confirmar-no').addEventListener('click', () => resolverConfirmar(false))
   // lo que se tipea fuera de un campo va derecho al buscador de venta
   window.addEventListener('keydown', capturaTeclasGlobales)
   window.addEventListener('keydown', manejarAtajos)
   reloj()
   setInterval(reloj, 1000)
+}
+
+function atraparTab (e) {
+  if (e.key !== 'Tab') return
+  const abiertos = $$('.modal-overlay').filter(m => !m.classList.contains('oculto'))
+  if (!abiertos.length) return
+  const modal = abiertos[abiertos.length - 1]
+  const foco = $$('input, select, textarea, button, summary, [tabindex]', modal)
+    .filter(el => !el.disabled && el.tabIndex >= 0 && el.offsetParent !== null && el.type !== 'hidden')
+  if (!foco.length) return
+  const primero = foco[0]
+  const ultimo = foco[foco.length - 1]
+  const actual = document.activeElement
+  if (!modal.contains(actual)) { e.preventDefault(); primero.focus(); return }
+  if (e.shiftKey && actual === primero) { e.preventDefault(); ultimo.focus() }
+  else if (!e.shiftKey && actual === ultimo) { e.preventDefault(); primero.focus() }
 }
 
 function capturaTeclasGlobales (e) {
@@ -411,7 +495,9 @@ function capturaTeclasGlobales (e) {
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    $$('.modal-overlay').forEach(m => { if (!m.classList.contains('oculto')) { m.classList.add('oculto'); refocusVenta() } })
+    // una confirmacion se cancela sola, sin cerrar el modal que hay debajo
+    if (confirmarAbierto()) { resolverConfirmar(false); return }
+    $$('.modal-overlay').forEach(m => { if (!m.classList.contains('oculto')) cerrarOverlay(m) })
     if (typeof ocultarSugerencias === 'function') ocultarSugerencias()
   }
   if (e.ctrlKey && e.key.toLowerCase() === 'f') {

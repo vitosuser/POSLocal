@@ -19,7 +19,8 @@ const DEFAULT_SETTINGS = {
 
 const PRODUCTOS = [
   { codigo_barras: '7790001', nombre: 'Croquetas Perro 3kg', categoria: 'Alimentos', marca: 'Royal Canin', precio: 15000, costo: 10000, stock: 10, stock_minimo: 3, activo: 1 },
-  { codigo_barras: '7790002', nombre: 'Detergente 1L', categoria: 'Limpieza', precio: 2400, costo: 1500, stock: 0, stock_minimo: 5, activo: 1 }
+  { codigo_barras: '7790002', nombre: 'Detergente 1L', categoria: 'Limpieza', precio: 2400, costo: 1500, stock: 0, stock_minimo: 5, activo: 1 },
+  { codigo_barras: '2000001', nombre: 'Alimento a granel', categoria: 'Granel', precio: 180000, costo: 120000, stock: 25, stock_minimo: 2, activo: 1, por_peso: 1, controla_stock: 0 }
 ]
 
 const DIAS_SEMANA = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
@@ -143,7 +144,7 @@ async function cargarApp () {
     beforeParse (window) {
       window.api = api
       window.addEventListener('error', e => { errors.push(e.error || e.message) })
-      window.confirm = () => true
+      window.confirm = () => { throw new Error('no se debe usar confirm() nativo') }
     }
   })
   await new Promise(res => {
@@ -160,10 +161,10 @@ test('la app carga sin errores y renderiza los datos', async () => {
   const { dom, document, errors } = await cargarApp()
   try {
     assert.deepEqual(errors, [], `errores de runtime: ${errors.map(e => e && e.message).join('; ')}`)
-    assert.equal(document.querySelectorAll('#metodos-pago .metodo-btn').length, 6)
+    assert.equal(document.querySelectorAll('#metodos-pago .metodo-btn').length, 5)
     assert.equal(document.querySelector('#brand-negocio').textContent, 'Mi Tienda')
-    assert.equal(document.querySelectorAll('#productos-body tr').length, 2)
-    assert.equal(document.querySelectorAll('#stock-body tr').length, 2)
+    assert.equal(document.querySelectorAll('#productos-body tr').length, 3)
+    assert.equal(document.querySelectorAll('#stock-body tr').length, 3)
     assert.equal(document.querySelector('#ventas-hoy-total').textContent, '$ 0,00')
     assert.equal(document.querySelector('[name="nombre_negocio"]').value, 'Mi Tienda')
     assert.equal(document.querySelector('[name="imp_papel"]').value, 'desactivada')
@@ -273,7 +274,7 @@ test('navegar por el menu refresca los datos de la base', async () => {
     document.querySelector('.nav-item[data-seccion="productos"]').dispatchEvent(new kw.MouseEvent('click', { bubbles: true }))
     await new Promise(r => setTimeout(r, 80))
     assert.equal(api.__contadores.listarProductos, 2, 'refresco al entrar a productos')
-    assert.equal(document.querySelectorAll('#productos-body tr').length, 2)
+    assert.equal(document.querySelectorAll('#productos-body tr').length, 3)
   } finally { dom.window.close() }
 })
 
@@ -626,6 +627,8 @@ test('F1 abre el cobro y Ctrl+L limpia la venta', async () => {
 
     input.dispatchEvent(new kw.KeyboardEvent('keydown', { key: 'l', ctrlKey: true, bubbles: true, cancelable: true }))
     await new Promise(r => setTimeout(r, 80))
+    document.querySelector('#btn-confirmar-si').dispatchEvent(new kw.MouseEvent('click', { bubbles: true }))
+    await new Promise(r => setTimeout(r, 60))
     assert.equal(document.querySelectorAll('#carrito-body tr').length, 0, 'Ctrl+L limpia')
   } finally { dom.window.close() }
 })
@@ -750,8 +753,11 @@ test('cerrar pestana conserva las demas y nunca queda sin pestanas', async () =>
     await new Promise(r => setTimeout(r, 50))
     assert.equal(document.querySelectorAll('#venta-tabs .tab-btn').length, 2, '1 venta + boton nueva')
     assert.match(document.querySelector('#total-carrito').textContent, /150,00/)
-    // cerrar la ultima con items (confirm=true en el mock): se crea una vacia
+    // cerrar la ultima con items: pide confirmacion propia y se crea una vacia
     document.querySelector('.tab-btn.activa .tab-cerrar').dispatchEvent(new kw.MouseEvent('click', { bubbles: true }))
+    await new Promise(r => setTimeout(r, 50))
+    assert.equal(document.querySelector('#modal-confirmar').classList.contains('oculto'), false, 'aparece la confirmacion')
+    document.querySelector('#btn-confirmar-si').dispatchEvent(new kw.MouseEvent('click', { bubbles: true }))
     await new Promise(r => setTimeout(r, 50))
     assert.equal(document.querySelectorAll('#venta-tabs .tab-btn').length, 2, '1 pestana vacia + boton nueva')
     assert.equal(document.querySelectorAll('#carrito-body tr').length, 0)
@@ -768,5 +774,215 @@ test('totalCarrito redondea por linea igual que el backend con cantidades decima
       totalCarrito();
     `)
     assert.equal(total, 102, 'cada linea de 0.5 * 101 redondea a 51 -> total 102')
+  } finally { dom.window.close() }
+})
+function click (kw, el) { el.dispatchEvent(new kw.MouseEvent('click', { bubbles: true })) }
+const esperar = (ms) => new Promise(r => setTimeout(r, ms))
+
+test('producto suelto: se ingresan gramos, se calcula el monto y se cobra', async () => {
+  const { dom, document, kw, api } = await cargarApp()
+  try {
+    const input = document.querySelector('#buscador-venta')
+    input.value = '2000001'
+    tocarEnter(document, kw, input)
+    await esperar(80)
+    assert.equal(document.querySelector('#modal-peso').classList.contains('oculto'), false, 'se abre el modal de peso')
+    assert.equal(document.querySelectorAll('#carrito-body tr').length, 0, 'todavia no se agrego')
+    const valor = document.querySelector('#peso-valor')
+    valor.value = '347'
+    valor.dispatchEvent(new kw.Event('input', { bubbles: true }))
+    // 347 g a $1.800/kg = 624,60 -> se redondea al peso: 625
+    assert.match(document.querySelector('#peso-resultado').textContent, /625,00/)
+    tocarEnter(document, kw, valor)
+    await esperar(40)
+    assert.match(document.querySelector('#total-carrito').textContent, /625,00/)
+    assert.match(document.querySelector('#carrito-body').textContent, /kg/)
+    // Enter con el buscador vacio abre el cobro
+    tocarEnter(document, kw, input)
+    await esperar(60)
+    assert.equal(document.querySelector('#modal-cobro').classList.contains('oculto'), false)
+    click(kw, document.querySelector('#btn-confirmar-cobro'))
+    await esperar(120)
+    assert.equal(JSON.stringify(api.__contadores.ultimaVenta.items), JSON.stringify([{ codigo: '2000001', cantidad: 0.347, monto: 62500 }]))
+  } finally { dom.window.close() }
+})
+
+test('producto suelto: modo monto calcula los gramos y no controla stock', async () => {
+  const { dom, document, kw, api } = await cargarApp()
+  try {
+    const input = document.querySelector('#buscador-venta')
+    input.value = '2000001'
+    tocarEnter(document, kw, input)
+    await esperar(80)
+    click(kw, document.querySelector('#peso-modo [data-modo="monto"]'))
+    const valor = document.querySelector('#peso-valor')
+    valor.value = '900'
+    valor.dispatchEvent(new kw.Event('input', { bubbles: true }))
+    assert.match(document.querySelector('#peso-resultado').textContent, /500 g/)
+    tocarEnter(document, kw, valor)
+    await esperar(40)
+    assert.match(document.querySelector('#total-carrito').textContent, /900,00/)
+    // sin control de stock: 30 kg > stock 25 igual se acepta
+    input.value = '2000001'
+    tocarEnter(document, kw, input)
+    await esperar(80)
+    click(kw, document.querySelector('#peso-modo [data-modo="g"]'))
+    valor.value = '30000'
+    valor.dispatchEvent(new kw.Event('input', { bubbles: true }))
+    tocarEnter(document, kw, valor)
+    await esperar(40)
+    assert.equal(document.querySelector('#modal-peso').classList.contains('oculto'), true)
+    assert.match(document.querySelector('#total-carrito').textContent, /54\.900,00/)
+  } finally { dom.window.close() }
+})
+
+test('atajo cantidad*codigo agrega varias unidades de una vez', async () => {
+  const { dom, document, kw } = await cargarApp()
+  try {
+    const input = document.querySelector('#buscador-venta')
+    input.value = '3*7790001'
+    tocarEnter(document, kw, input)
+    await esperar(100)
+    assert.match(document.querySelector('#total-carrito').textContent, /450,00/)
+    input.value = '1,5*2000001'
+    tocarEnter(document, kw, input)
+    await esperar(100)
+    assert.equal(document.querySelector('#modal-peso').classList.contains('oculto'), true, 'con cantidad no pide kilos')
+    assert.match(document.querySelector('#total-carrito').textContent, /3\.150,00/)
+  } finally { dom.window.close() }
+})
+
+test('el cobro enfoca Recibido, ofrece medios de pago y falta/cambio se distinguen', async () => {
+  const { dom, document, kw } = await cargarApp()
+  try {
+    const input = document.querySelector('#buscador-venta')
+    input.value = '7790001'
+    tocarEnter(document, kw, input)
+    await esperar(80)
+    click(kw, document.querySelector('#btn-cobrar'))
+    await esperar(80)
+    assert.equal(document.querySelectorAll('#c-metodos .metodo-btn').length, 5)
+    assert.equal(document.activeElement.id, 'c-recibido', 'el foco queda en Recibido')
+    document.querySelector('#c-recibido').value = '100'
+    document.querySelector('#c-recibido').dispatchEvent(new kw.Event('input', { bubbles: true }))
+    assert.equal(document.querySelector('#c-cambio-etq').textContent, 'Falta')
+    click(kw, document.querySelector('#c-metodos [data-metodo="Débito"]'))
+    assert.equal(document.querySelector('#c-metodo-pago').value, 'Débito')
+    assert.equal(document.querySelector('#c-recibido').value, '150', 'al cambiar de medio vuelve al total exacto')
+    // con tarjeta/QR/transferencia el pago es exacto: no hay recibido ni cambio
+    assert.equal(document.querySelector('#cambio-box').classList.contains('oculto'), true)
+    assert.equal(document.querySelector('#cobro-recibido-bloque').classList.contains('oculto'), true)
+    click(kw, document.querySelector('#c-metodos [data-metodo="Efectivo"]'))
+    assert.equal(document.querySelector('#cambio-box').classList.contains('oculto'), false)
+  } finally { dom.window.close() }
+})
+
+test('Escape cancela la confirmacion sin cerrar el modal de abajo', async () => {
+  const { dom, document, kw } = await cargarApp()
+  try {
+    const input = document.querySelector('#buscador-venta')
+    input.value = '7790001'
+    tocarEnter(document, kw, input)
+    await esperar(80)
+    click(kw, document.querySelector('#btn-limpiar'))
+    await esperar(40)
+    assert.equal(document.querySelector('#modal-confirmar').classList.contains('oculto'), false)
+    kw.dispatchEvent(new kw.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await esperar(30)
+    assert.equal(document.querySelector('#modal-confirmar').classList.contains('oculto'), true)
+    assert.equal(document.querySelectorAll('#carrito-body tr').length, 1, 'la venta sigue intacta')
+  } finally { dom.window.close() }
+})
+
+test('no existe Mercado Pago como medio de pago', async () => {
+  const { dom, document } = await cargarApp()
+  try {
+    assert.doesNotMatch(document.body.textContent, /Mercado Pago/)
+  } finally { dom.window.close() }
+})
+
+test('fiado pone el recibido en cero y las sugerencias incluyen billetes de 10.000 y 20.000', async () => {
+  const { dom, document, kw } = await cargarApp()
+  try {
+    const input = document.querySelector('#buscador-venta')
+    input.value = '7790001'
+    tocarEnter(document, kw, input)
+    await esperar(80)
+    click(kw, document.querySelector('#btn-cobrar'))
+    await esperar(80)
+    const botones = [...document.querySelectorAll('#cobro-rapido button')].map(b => b.textContent)
+    assert.ok(botones.some(t => /20\.000/.test(t)), `falta el billete de 20.000: ${botones}`)
+    assert.ok(botones.some(t => /Exacto/.test(t)))
+    const chk = document.querySelector('#c-es-fiado')
+    chk.checked = true
+    chk.dispatchEvent(new kw.Event('change', { bubbles: true }))
+    await esperar(30)
+    assert.equal(document.querySelector('#c-recibido').value, '0')
+    assert.equal(document.querySelector('#cambio-box').classList.contains('oculto'), true)
+    chk.checked = false
+    chk.dispatchEvent(new kw.Event('change', { bubbles: true }))
+    assert.equal(document.querySelector('#c-recibido').value, '150')
+  } finally { dom.window.close() }
+})
+
+test('los popups de producto y cobro no se cierran al hacer click afuera', async () => {
+  const { dom, document, kw } = await cargarApp()
+  try {
+    const clickFondo = (id) => {
+      const m = document.querySelector(id)
+      m.dispatchEvent(new kw.MouseEvent('mousedown', { bubbles: true }))
+      m.dispatchEvent(new kw.MouseEvent('click', { bubbles: true }))
+    }
+    click(kw, document.querySelector('#btn-nuevo-producto'))
+    await esperar(40)
+    clickFondo('#modal-producto')
+    assert.equal(document.querySelector('#modal-producto').classList.contains('oculto'), false, 'sigue abierto')
+    click(kw, document.querySelector('[data-cerrar="modal-producto"].btn'))
+    assert.equal(document.querySelector('#modal-producto').classList.contains('oculto'), true, 'Cancelar lo cierra')
+
+    const input = document.querySelector('#buscador-venta')
+    input.value = '7790001'
+    tocarEnter(document, kw, input)
+    await esperar(80)
+    click(kw, document.querySelector('#btn-cobrar'))
+    await esperar(60)
+    clickFondo('#modal-cobro')
+    assert.equal(document.querySelector('#modal-cobro').classList.contains('oculto'), false, 'el cobro sigue abierto')
+  } finally { dom.window.close() }
+})
+
+test('producto: contabilizar stock viene marcado y se envia desmarcado para sueltos', async () => {
+  const { dom, document, kw, api } = await cargarApp()
+  try {
+    click(kw, document.querySelector('#btn-nuevo-producto'))
+    await esperar(40)
+    assert.equal(document.querySelector('#p-controla-stock').checked, true, 'por defecto contabiliza')
+    document.querySelector('#p-codigo').value = '555'
+    document.querySelector('#p-nombre').value = 'Suelto'
+    const peso = document.querySelector('#p-por-peso')
+    peso.checked = true
+    peso.dispatchEvent(new kw.Event('change', { bubbles: true }))
+    assert.equal(document.querySelector('#p-controla-stock').checked, false, 'un suelto no lleva stock por defecto')
+    click(kw, document.querySelector('#btn-guardar-producto'))
+    await esperar(60)
+    assert.equal(api.__contadores.ultimoGuardar.controla_stock, false)
+    assert.equal(api.__contadores.ultimoGuardar.por_peso, true)
+  } finally { dom.window.close() }
+})
+
+test('categorias: se listan y se renombran desde productos', async () => {
+  const { dom, document, kw, api } = await cargarApp()
+  try {
+    let llamado = null
+    api.productos.renombrarCategoria = async (desde, hasta) => { llamado = [desde, hasta]; return { ok: true, datos: { actualizados: 1 } } }
+    click(kw, document.querySelector('#btn-categorias'))
+    await esperar(40)
+    const filas = document.querySelectorAll('#categorias-lista .categoria-fila')
+    assert.equal(filas.length, 3, 'Alimentos, Granel y Limpieza')
+    const fila = [...filas].find(f => f.querySelector('input').value === 'Limpieza')
+    fila.querySelector('input').value = 'Higiene'
+    click(kw, fila.querySelector('button'))
+    await esperar(60)
+    assert.equal(JSON.stringify(llamado), JSON.stringify(['Limpieza', 'Higiene']))
   } finally { dom.window.close() }
 })

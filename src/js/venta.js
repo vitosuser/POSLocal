@@ -1,6 +1,6 @@
 'use strict'
 
-const METODOS = ['Efectivo', 'Débito', 'Crédito', 'Transferencia', 'QR', 'Mercado Pago']
+const METODOS = ['Efectivo', 'Débito', 'Crédito', 'Transferencia', 'QR']
 
 const Venta = {
   carrito: new Map(), // SIEMPRE el carrito de la pestana activa
@@ -17,6 +17,30 @@ const OJO_CERRADO = '<svg viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 
 let sugerenciasLista = []
 let sugerenciaIdx = 0
 let busquedaTimer = null
+let cantidadPendiente = null // "3*codigo": cantidad que se aplica al proximo producto elegido
+let recibidoManual = false   // el cajero toco "Recibido": no pisarlo al cambiar descuento
+let pesoCtx = null           // { producto, modo: 'g' | 'monto' } mientras el modal de peso esta abierto
+let ultimoAgregado = null    // codigo del ultimo item agregado (se resalta en el carrito)
+
+// "3*7790001" o "1,5*queso" -> { cantidad: 3, texto: '7790001' }
+function parseEntrada (valor) {
+  const m = /^\s*(\d+(?:[.,]\d+)?)\s*\*\s*(.+)$/.exec(String(valor || ''))
+  if (!m) return { cantidad: null, texto: String(valor || '').trim() }
+  const cantidad = Number(m[1].replace(',', '.'))
+  return { cantidad: cantidad > 0 ? cantidad : null, texto: m[2].trim() }
+}
+
+// total de una linea del carrito. Los productos por peso se redondean al peso
+// entero o respetan el monto que ingreso el cajero (item.monto, en centavos).
+function totalLinea (item) {
+  if (item.producto.por_peso) {
+    if (item.monto != null) return item.monto
+    return Math.round((item.cantidad * item.producto.precio) / 100) * 100
+  }
+  return Math.round(item.cantidad * item.producto.precio)
+}
+
+function paso (producto) { return producto && producto.por_peso ? 0.5 : 1 }
 
 function initVenta () {
   const input = $('#buscador-venta')
@@ -31,8 +55,12 @@ function initVenta () {
       clearTimeout(busquedaTimer)
       const activa = sugerenciaActiva()
       if (!$('#sugerencias').classList.contains('oculto') && activa) {
-        agregar(activa)
+        const cant = cantidadPendiente
         limpiarBuscador()
+        agregar(activa, cant)
+      } else if (!input.value.trim()) {
+        // Enter con el buscador vacio y venta en curso: ir directo a cobrar
+        if (Venta.carrito.size) abrirCobro()
       } else {
         manejarEntrada(input.value.trim())
       }
@@ -42,11 +70,12 @@ function initVenta () {
   input.addEventListener('input', () => {
     const valor = input.value.trim()
     clearTimeout(busquedaTimer)
-    if (!valor) { ocultarSugerencias(); return }
+    if (!valor) { cantidadPendiente = null; ocultarSugerencias(); return }
     busquedaTimer = setTimeout(() => {
-      const q = input.value.trim()
-      if (!q) { ocultarSugerencias(); return }
-      buscarEnCache(q).then(l => l.length ? mostrarSugerencias(l) : ocultarSugerencias())
+      const { cantidad, texto } = parseEntrada(input.value)
+      cantidadPendiente = cantidad
+      if (!texto) { ocultarSugerencias(); return }
+      buscarEnCache(texto).then(l => l.length ? mostrarSugerencias(l) : ocultarSugerencias())
     }, 50)
   })
 
@@ -72,11 +101,11 @@ function initVenta () {
   })
   Venta.metodoSeleccionado = METODOS.includes(App.settings.metodo_pago_default)
     ? App.settings.metodo_pago_default
-    : (App.settings.metodo_pago_default || METODOS[0])
+    : METODOS[0]
   $$('#metodos-pago .metodo-btn').find(b => b.textContent === Venta.metodoSeleccionado)?.classList.add('seleccionado')
 
-  $('#btn-limpiar').addEventListener('click', () => {
-    if (Venta.carrito.size && !confirm('¿Vaciar toda la venta?')) return
+  $('#btn-limpiar').addEventListener('click', async () => {
+    if (Venta.carrito.size && !await confirmar('¿Vaciar toda la venta?', { aceptar: 'Vaciar', peligro: true })) return
     limpiarCarrito()
     input.focus()
   })
@@ -85,16 +114,47 @@ function initVenta () {
   // modal de cobro
   $('#c-metodo-pago').innerHTML = METODOS.map(m => `<option>${m}</option>`).join('')
   $('#c-metodo-pago').value = Venta.metodoSeleccionado
-  $('#c-recibido').addEventListener('input', recalcularCambio)
-  $('#c-descuento').addEventListener('input', recalcularCambio)
+  $('#c-metodos').innerHTML = ''
+  METODOS.forEach(m => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'metodo-btn'
+    b.textContent = m
+    b.dataset.metodo = m
+    b.addEventListener('click', () => elegirMetodoCobro(m))
+    $('#c-metodos').appendChild(b)
+  })
+  $('#c-recibido').addEventListener('input', () => { recibidoManual = true; recalcularCambio() })
+  const alCambiarDescuento = () => { sincronizarRecibido(); recalcularCambio() }
+  $('#c-descuento').addEventListener('input', alCambiarDescuento)
   const tipoDesc = $('#c-descuento-tipo')
-  if (tipoDesc) tipoDesc.addEventListener('change', recalcularCambio)
+  if (tipoDesc) tipoDesc.addEventListener('change', alCambiarDescuento)
+  // Enter dentro de los montos confirma el cobro
+  for (const sel of ['#c-recibido', '#c-descuento']) {
+    $(sel).addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return
+      e.preventDefault()
+      const btn = $('#btn-confirmar-cobro')
+      if (btn && !btn.disabled) btn.click()
+    })
+  }
+  initPeso()
   $('#btn-confirmar-cobro').addEventListener('click', confirmarCobro)
   const chkFiado = $('#c-es-fiado')
   if (chkFiado) chkFiado.addEventListener('change', () => {
     $('#fiado-campos').classList.toggle('oculto', !chkFiado.checked)
-    if (chkFiado.checked) cargarDeudoresCobro()
+    if (chkFiado.checked) {
+      // fiado: por defecto no se entrega nada (se puede cargar una entrega parcial)
+      cargarDeudoresCobro()
+      recibidoManual = true
+      $('#c-recibido').value = '0'
+    } else {
+      recibidoManual = false
+      sincronizarRecibido()
+    }
     recalcularCambio()
+    vistaCobro()
+    enfocarCobro()
   })
   const btnNuevoDeudor = $('#btn-deudor-nuevo')
   if (btnNuevoDeudor) btnNuevoDeudor.addEventListener('click', () => {
@@ -123,6 +183,8 @@ function cobroAbierto () {
 function syncMetodoButtons () {
   $$('#metodos-pago .metodo-btn').forEach(x =>
     x.classList.toggle('seleccionado', x.textContent === Venta.metodoSeleccionado))
+  $$('#c-metodos .metodo-btn').forEach(x =>
+    x.classList.toggle('seleccionado', x.dataset.metodo === Venta.metodoSeleccionado))
   const sel = $('#c-metodo-pago')
   if (sel) sel.value = Venta.metodoSeleccionado
 }
@@ -147,11 +209,14 @@ function activarPestana (i) {
   if (input) input.focus()
 }
 
-function cerrarPestana (i) {
+async function cerrarPestana (i) {
   const tab = Venta.pestanas[i]
   if (!tab) return
   if (cobroAbierto()) { toast('Terminá o cancelá el cobro antes de cerrar ventas', 'error'); return }
-  if (tab.carrito.size && !confirm(`¿Cerrar "${tab.nombre}" con productos sin cobrar?`)) return
+  if (tab.carrito.size && !await confirmar(`¿Cerrar "${tab.nombre}" con productos sin cobrar?`, { aceptar: 'Cerrar venta', peligro: true })) return
+  // mientras se confirmaba pudo cambiar el orden: volver a ubicar la pestana
+  i = Venta.pestanas.indexOf(tab)
+  if (i < 0) return
   Venta.pestanas.splice(i, 1)
   if (!Venta.pestanas.length) {
     nuevaPestana()
@@ -160,13 +225,9 @@ function cerrarPestana (i) {
   activarPestana(Math.min(i, Venta.pestanas.length - 1))
 }
 
-function totalLinea (item) {
-  return Math.round(item.cantidad * item.producto.precio)
-}
-
 function totalPestana (tab) {
   let t = 0, n = 0
-  tab.carrito.forEach(item => { t += totalLinea(item); n += item.cantidad })
+  tab.carrito.forEach(item => { t += totalLinea(item); n += item.producto.por_peso ? 1 : item.cantidad })
   return { total: t, cantidad: n }
 }
 
@@ -204,23 +265,27 @@ function renderPestanas () {
 function limpiarBuscador () {
   const input = $('#buscador-venta')
   input.value = ''
+  cantidadPendiente = null
   ocultarSugerencias()
   input.focus()
 }
 
-async function manejarEntrada (valor) {
+async function manejarEntrada (valorCrudo) {
   ocultarSugerencias()
+  if (!valorCrudo) return
+  const { cantidad, texto: valor } = parseEntrada(valorCrudo)
   if (!valor) return
-  const input = $('#buscador-venta')
 
   if (valor.length <= 24 && /^\d+$/.test(valor)) {
-    const ok = await agregarPorCodigo(valor)
+    const ok = await agregarPorCodigo(valor, cantidad)
     if (ok) { limpiarBuscador(); return }
     // código desconocido → ofrecer crearlo
-    const crear = confirm(`El código ${valor} no existe. ¿Crear el producto ahora?`)
+    const crear = await confirmar(`El código ${valor} no existe. ¿Crear el producto ahora?`, { aceptar: 'Crear producto' })
     if (crear) {
-      abrirModalProducto(valor)
       limpiarBuscador()
+      abrirModalProducto(valor)
+    } else {
+      $('#buscador-venta').focus()
     }
     return
   }
@@ -231,16 +296,15 @@ async function manejarEntrada (valor) {
     return
   }
   if (res.length === 1) {
-    agregar(res[0])
     limpiarBuscador()
+    agregar(res[0], cantidad)
     return
   }
+  cantidadPendiente = cantidad
   mostrarSugerencias(res)
 }
 
-async function agregarPorCodigo (codigo) {
-  const enCarrito = Venta.carrito.get(codigo)
-  if (enCarrito) { incrementar(codigo, 1); return true }
+async function agregarPorCodigo (codigo, cantidad) {
   let p = App.productosPorCodigo && App.productosPorCodigo.get(codigo)
   if (!p) {
     const r = await window.api.productos.obtener(codigo)
@@ -248,22 +312,33 @@ async function agregarPorCodigo (codigo) {
     p = r.datos
   }
   if (!p.activo) { toast(`"${p.nombre}" está desactivado`, 'error'); return true }
-  agregar(p)
+  agregar(p, cantidad)
   return true
 }
 
-function agregar (producto) {
-  const actual = Venta.carrito.get(producto.codigo_barras)
-  if (actual) {
-    incrementar(producto.codigo_barras, 1)
+// cantidad: null = 1 unidad (o pedir los kilos si es un producto por peso)
+function agregar (producto, cantidad) {
+  const cant = Number(cantidad) > 0 ? Number(cantidad) : null
+  const codigo = producto.codigo_barras
+  if (producto.por_peso && cant === null) { abrirPeso(producto); return }
+  if (!producto.por_peso && cant !== null && !Number.isInteger(cant)) {
+    toast(`"${producto.nombre}" se vende por unidad: usá un número entero`, 'error')
     return
   }
-  Venta.carrito.set(producto.codigo_barras, { producto, cantidad: 1 })
+  const n = cant === null ? 1 : Number(cant.toFixed(3))
+  ultimoAgregado = codigo
+  if (Venta.carrito.has(codigo)) { incrementar(codigo, n); return }
+  if (controlaStock(producto) && producto.stock > 0 && n > producto.stock) {
+    toast(`Stock insuficiente (disponible: ${fmtCantidad(producto, producto.stock)})`, 'error')
+    return
+  }
+  Venta.carrito.set(codigo, { producto, cantidad: n })
   fooToast(producto)
   renderCarrito()
 }
 
 function fooToast (producto) {
+  if (!controlaStock(producto)) return
   const s = producto.stock
   if (s <= 0) toast(`Sin stock: ${producto.nombre}`, 'error')
   else if (s <= producto.stock_minimo) toast(`Stock bajo: ${producto.nombre}`, '')
@@ -272,10 +347,111 @@ function fooToast (producto) {
 function incrementar (codigo, delta) {
   const item = Venta.carrito.get(codigo)
   if (!item) return
-  const nueva = item.cantidad + delta
+  const nueva = Number((item.cantidad + delta).toFixed(3))
   if (nueva <= 0) { Venta.carrito.delete(codigo) }
-  else if (nueva > item.producto.stock) { toast(`Stock insuficiente (disponible: ${fmtStock(item.producto.stock)})`, 'error') }
-  else item.cantidad = nueva
+  else if (controlaStock(item.producto) && nueva > item.producto.stock) { toast(`Stock insuficiente (disponible: ${fmtCantidad(item.producto, item.producto.stock)})`, 'error') }
+  else { item.cantidad = nueva; delete item.monto }
+  renderCarrito()
+}
+
+// ---------- productos sueltos (por peso) ----------
+// Se ingresan GRAMOS y se calcula el monto (redondeado al peso), o se ingresa el
+// MONTO y se calculan los gramos. La cantidad del carrito se guarda en kg.
+
+function initPeso () {
+  $$('#peso-modo [data-modo]').forEach(b => b.addEventListener('click', () => {
+    if (!pesoCtx) return
+    pesoCtx.modo = b.dataset.modo
+    $('#peso-valor').value = ''
+    pintarPeso()
+    $('#peso-valor').focus()
+  }))
+  $('#peso-valor').addEventListener('input', recalcularPeso)
+  $('#peso-valor').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); aceptarPeso() }
+  })
+  $('#btn-peso-ok').addEventListener('click', aceptarPeso)
+}
+
+function fmtGramos (kg) {
+  const g = Math.round(kg * 1000)
+  return g >= 1000 ? `${(g / 1000).toLocaleString('es-AR', { maximumFractionDigits: 3 })} kg` : `${g} g`
+}
+
+function abrirPeso (producto) {
+  pesoCtx = { producto, modo: 'g' }
+  $('#peso-titulo').textContent = producto.nombre
+  const enCarrito = Venta.carrito.get(producto.codigo_barras)
+  $('#peso-info').innerHTML = `<strong>${fmtMoneda(producto.precio)}</strong> por kg` +
+    (controlaStock(producto) ? ` · stock: ${fmtCantidad(producto, producto.stock)}` : '') +
+    (enCarrito ? ` · ya en la venta: ${fmtGramos(enCarrito.cantidad)}` : '')
+  $('#peso-valor').value = ''
+  pintarPeso()
+  modalAbrir('modal-peso')
+  setTimeout(() => $('#peso-valor').focus(), 30)
+}
+
+function pintarPeso () {
+  const { modo } = pesoCtx
+  const porGramos = modo === 'g'
+  $$('#peso-modo [data-modo]').forEach(b => b.classList.toggle('seleccionado', b.dataset.modo === modo))
+  $('#peso-etq').textContent = porGramos ? 'Gramos' : `Monto (${App.settings.simbolo_moneda || '$'})`
+  $('#peso-valor').step = porGramos ? '1' : '0.01'
+  $('#peso-res-etq').textContent = porGramos ? 'Total' : 'Peso'
+  const rapidos = porGramos ? [100, 250, 500, 1000, 2000] : [500, 1000, 2000, 5000, 10000]
+  $('#peso-rapidos').innerHTML = ''
+  rapidos.forEach(v => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.textContent = porGramos ? (v >= 1000 ? `${v / 1000} kg` : `${v} g`) : fmtMoneda(v * 100).replace(',00', '')
+    b.addEventListener('click', () => { $('#peso-valor').value = String(v); recalcularPeso(); $('#peso-valor').focus() })
+    $('#peso-rapidos').appendChild(b)
+  })
+  recalcularPeso()
+}
+
+// { kg, monto } segun lo escrito (centavos); ceros si no hay dato valido
+function pesoDelModal () {
+  const v = Number($('#peso-valor').value)
+  const nada = { kg: 0, monto: 0 }
+  if (!pesoCtx || !(v > 0)) return nada
+  const precio = pesoCtx.producto.precio
+  if (pesoCtx.modo === 'g') {
+    const kg = Math.round(v) / 1000
+    return { kg, monto: Math.round((kg * precio) / 100) * 100 }
+  }
+  if (!(precio > 0)) return nada
+  const monto = aCentavos(v)
+  return { kg: Math.round((monto / precio) * 1000) / 1000, monto }
+}
+
+function recalcularPeso () {
+  if (!pesoCtx) return
+  const { kg, monto } = pesoDelModal()
+  $('#peso-resultado').textContent = pesoCtx.modo === 'g' ? fmtMoneda(monto) : (kg > 0 ? fmtGramos(kg) : '—')
+}
+
+function aceptarPeso () {
+  if (!pesoCtx) return
+  const { kg, monto } = pesoDelModal()
+  const { producto } = pesoCtx
+  if (!(kg > 0)) { toast('Ingresá los gramos o el monto', 'error'); return }
+  const previo = Venta.carrito.get(producto.codigo_barras)
+  const total = Number((kg + (previo ? previo.cantidad : 0)).toFixed(3))
+  if (controlaStock(producto) && total > producto.stock) {
+    toast(`Stock insuficiente (disponible: ${fmtCantidad(producto, producto.stock)})`, 'error')
+    return
+  }
+  modalCerrar('modal-peso')
+  pesoCtx = null
+  ultimoAgregado = producto.codigo_barras
+  if (previo) {
+    previo.monto = totalLinea(previo) + monto
+    previo.cantidad = total
+  } else {
+    Venta.carrito.set(producto.codigo_barras, { producto, cantidad: kg, monto })
+  }
+  fooToast(producto)
   renderCarrito()
 }
 
@@ -294,12 +470,12 @@ function mostrarSugerencias (lista) {
   lista.forEach((p, i) => {
     const d = document.createElement('div')
     d.className = 'sug-item' + (i === sugerenciaIdx ? ' colocada' : '')
-    const st = p.stock <= 0 ? 'sin stock' : `stock: ${fmtStock(p.stock)}`
+    const st = !controlaStock(p) ? '' : p.stock <= 0 ? 'sin stock' : `stock: ${fmtCantidad(p, p.stock)}`
     d.innerHTML = `<span class="sug-codigo">${esc(p.codigo_barras)}</span>
       <span class="sug-nombre">${esc(p.nombre)}${p.marca ? ` <em>(${esc(p.marca)})</em>` : ''}</span>
-      <span class="sug-precio">${fmtMoneda(p.precio)}</span>
+      <span class="sug-precio">${fmtMoneda(p.precio)}${p.por_peso ? '/kg' : ''}</span>
       <span class="sug-stock">${st}</span>`
-    d.addEventListener('click', () => { agregar(p); limpiarBuscador() })
+    d.addEventListener('click', () => { const cant = cantidadPendiente; limpiarBuscador(); agregar(p, cant) })
     caja.appendChild(d)
   })
   caja.classList.remove('oculto')
@@ -341,18 +517,20 @@ function renderCarrito () {
   Venta.carrito.forEach((item, codigo) => {
     const linea = totalLinea(item)
     total += linea
-    cantidad += item.cantidad
+    cantidad += item.producto.por_peso ? 1 : item.cantidad
 
     const tr = document.createElement('tr')
+    if (codigo === ultimoAgregado) tr.className = 'fila-nueva'
     const f = fmtMoneda
+    const peso = !!item.producto.por_peso
     tr.innerHTML = `
       <td><strong>${esc(item.producto.nombre)}</strong>
         <span class="codigo-chip">${esc(item.producto.codigo_barras)}</span></td>
-      <td class="num">${f(item.producto.precio)}</td>
+      <td class="num">${f(item.producto.precio)}${peso ? '<small>/kg</small>' : ''}</td>
       <td class="num"><div class="cantidad-control">
         <button type="button" data-accion="menos">−</button>
-        <input type="number" min="0.001" step="0.001" value="${item.cantidad}" data-codigo="${esc(codigo)}">
-        <button type="button" data-accion="mas">+</button>
+        <input type="number" min="0.001" step="${peso ? '0.001' : '1'}" value="${item.cantidad}" data-codigo="${esc(codigo)}">
+        <button type="button" data-accion="mas">+</button>${peso ? '<span class="unidad">kg</span>' : ''}
       </div></td>
       <td class="num"><strong>${f(linea)}</strong></td>
       <td><button type="button" class="btn btn-flat btn-x" data-accion="quitar">✕</button></td>`
@@ -360,16 +538,17 @@ function renderCarrito () {
       Venta.carrito.delete(codigo)
       renderCarrito()
     })
-    tr.querySelector('[data-accion="mas"]').addEventListener('click', () => incrementar(codigo, 1))
-    tr.querySelector('[data-accion="menos"]').addEventListener('click', () => incrementar(codigo, -1))
+    tr.querySelector('[data-accion="mas"]').addEventListener('click', () => incrementar(codigo, paso(item.producto)))
+    tr.querySelector('[data-accion="menos"]').addEventListener('click', () => incrementar(codigo, -paso(item.producto)))
     tr.querySelector('input').addEventListener('change', (e) => {
       const v = Number(e.target.value)
       if (!(v > 0)) { Venta.carrito.delete(codigo) }
-      else if (v > item.producto.stock) { toast(`Stock insuficiente (disponible: ${fmtStock(item.producto.stock)})`, 'error'); e.target.value = item.cantidad }
-      else item.cantidad = v
+      else if (controlaStock(item.producto) && v > item.producto.stock) { toast(`Stock insuficiente (disponible: ${fmtCantidad(item.producto, item.producto.stock)})`, 'error'); e.target.value = item.cantidad }
+      else { item.cantidad = v; delete item.monto }
       renderCarrito()
     })
     body.appendChild(tr)
+    if (codigo === ultimoAgregado && tr.scrollIntoView) tr.scrollIntoView({ block: 'nearest' })
   })
 
   $('#total-carrito').textContent = fmtMoneda(total)
@@ -426,19 +605,68 @@ function abrirCobro () {
   if (!Venta.carrito.size) return
   const total = totalCarrito()
   $('#modal-total').textContent = fmtMoneda(total)
-  $('#c-metodo-pago').value = Venta.metodoSeleccionado
+  syncMetodoButtons()
   $('#c-descuento').value = ''
   const tipoDesc = $('#c-descuento-tipo')
   if (tipoDesc) tipoDesc.value = 'monto'
+  const extra = $('#cobro-extra')
+  if (extra) extra.open = false
+  recibidoManual = false
   $('#c-recibido').value = String(total / 100)
   const chk = $('#c-es-fiado')
   if (chk) { chk.checked = false; $('#fiado-campos').classList.add('oculto') }
+  vistaCobro()
   const fn = $('#fiado-nuevo')
   if (fn) { fn.classList.add('oculto'); $('#c-deudor-dni').value = ''; $('#c-deudor-nombre').value = ''; $('#c-deudor-nota').value = '' }
   recalcularCambio()
   pintarRapidos(total)
   modalAbrir('modal-cobro')
-  $('#c-descuento').focus()
+  enfocarCobro()
+}
+
+function esEfectivo () { return Venta.metodoSeleccionado === 'Efectivo' }
+function esFiadoMarcado () { const c = $('#c-es-fiado'); return !!(c && c.checked) }
+
+// Con debito, credito, QR o transferencia el pago es exacto: no hay recibido ni cambio.
+// El recibido solo se muestra en efectivo, o como "entrega" cuando se fia.
+function vistaCobro () {
+  const fiado = esFiadoMarcado()
+  const efectivo = esEfectivo()
+  $('#cobro-recibido-bloque').classList.toggle('oculto', !(efectivo || fiado))
+  $('#cobro-rapido').classList.toggle('oculto', !efectivo || fiado)
+  $('#cambio-box').classList.toggle('oculto', !efectivo || fiado)
+  $('#c-recibido-etq').textContent = fiado ? 'Entrega (a cuenta)' : 'Recibido'
+}
+
+// el cursor queda en "Recibido" con el valor seleccionado (tipear lo reemplaza);
+// si no hay monto que cargar, en el boton de confirmar
+function enfocarCobro () {
+  setTimeout(() => {
+    const r = $('#c-recibido')
+    const bloque = $('#cobro-recibido-bloque')
+    if (r && bloque && !bloque.classList.contains('oculto')) { r.focus(); r.select() }
+    else { const b = $('#btn-confirmar-cobro'); if (b) b.focus() }
+  }, 30)
+}
+
+function elegirMetodoCobro (m) {
+  Venta.metodoSeleccionado = m
+  const tab = pestanaActiva()
+  if (tab) tab.metodo = m
+  syncMetodoButtons()
+  renderPestanas()
+  // al cambiar de medio, lo recibido vuelve al total exacto
+  recibidoManual = false
+  sincronizarRecibido()
+  vistaCobro()
+  recalcularCambio()
+  enfocarCobro()
+}
+
+function sincronizarRecibido () {
+  if (recibidoManual || esFiadoMarcado()) return
+  const neto = Math.max(0, totalCarrito() - calcDescuento())
+  $('#c-recibido').value = String(neto / 100)
 }
 
 function pintarRapidos (base) {
@@ -449,20 +677,24 @@ function pintarRapidos (base) {
     b.type = 'button'
     b.textContent = v === base ? 'Exacto' : fmtMoneda(v)
     b.addEventListener('click', () => {
+      recibidoManual = true
       $('#c-recibido').value = String(v / 100)
       recalcularCambio()
+      $('#c-recibido').focus()
     })
     $('#cobro-rapido').appendChild(b)
   })
 }
 
+// Montos sugeridos para "Recibido" (centavos): el exacto, redondeos y los
+// billetes comunes (10.000, 20.000, 50.000...) que alcanzan para pagar.
 function calcRapidos (total) {
-  const set = new Set([total])
-  const ceil100 = Math.ceil(total / 100) * 100
-  const ceil500 = Math.ceil(total / 500) * 500
-  const ceil1000 = Math.ceil(total / 1000) * 1000
-  ;[ceil100, ceil500, ceil1000, ceil1000 + 1000].forEach(v => set.add(v))
-  return Array.from(set).slice(0, 5)
+  const BILLETES = [1000, 2000, 5000, 10000, 20000, 50000].map(v => v * 100)
+  const techo = (paso) => Math.ceil(total / paso) * paso
+  const set = new Set([total, techo(100000), techo(500000), techo(1000000)])
+  BILLETES.filter(b => b >= total).forEach(b => set.add(b))
+  // si 10.000 y 20.000 no alcanzan, igual conviene el billete siguiente
+  return Array.from(set).filter(v => v >= total && v > 0).sort((a, b) => a - b).slice(0, 6)
 }
 
 function calcDescuento () {
@@ -484,7 +716,9 @@ function recalcularCambio () {
   const neto = Math.max(0, total - desc)
   const cambio = rec - neto
   $('#modal-total').textContent = fmtMoneda(neto)
-  $('#c-cambio').textContent = fmtMoneda(cambio < 0 ? 0 : cambio)
+  $('#c-cambio-etq').textContent = cambio < 0 ? 'Falta' : 'Cambio'
+  $('#cambio-box').classList.toggle('falta', cambio < 0)
+  $('#c-cambio').textContent = fmtMoneda(Math.abs(cambio))
   pintarRapidos(neto)
   const info = $('#fiado-info')
   if (info) {
@@ -509,11 +743,18 @@ async function confirmarCobro () {
   btn.disabled = true
   try {
     const items = []
-    Venta.carrito.forEach((item, codigo) => items.push({ codigo, cantidad: item.cantidad }))
+    Venta.carrito.forEach((item, codigo) => {
+      const it = { codigo, cantidad: item.cantidad }
+      if (item.producto.por_peso) it.monto = totalLinea(item)
+      items.push(it)
+    })
     const descuento = calcDescuento()
-    const recibido = aCentavos($('#c-recibido').value)
     const chk = $('#c-es-fiado')
     const esFiado = !!(chk && chk.checked)
+    // pago exacto con tarjeta/QR/transferencia
+    const recibido = (!esEfectivo() && !esFiado)
+      ? Math.max(0, totalCarrito() - descuento)
+      : aCentavos($('#c-recibido').value)
 
     let deudorDni = ''
     if (esFiado) {
@@ -560,6 +801,7 @@ async function confirmarCobro () {
       $('#cambio-venta-id').textContent = r.datos.ventaId
       $('#cambio-resultado').textContent = fmtMoneda(r.datos.cambio)
       modalAbrir('modal-cambio')
+      setTimeout(() => { const c = $('#btn-cambio-continuar'); if (c) c.focus() }, 30)
     } else if (r.datos.monto_fiado > 0) {
       toast(`Venta N° ${r.datos.ventaId} a fiado ✓ (${fmtMoneda(r.datos.monto_fiado)} a cuenta)`)
     } else {

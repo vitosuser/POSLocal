@@ -256,7 +256,7 @@ input:focus, select:focus { outline: 2px solid var(--primary-light); border-colo
 .campo-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
 .cobro-total-grande { font-size: 38px; font-weight: 800; text-align: center; color: var(--primary-dark); }
-.cobro-rapido { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.cobro-rapido { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 8px; }
 .cobro-rapido button {
   border: 1px solid var(--border); background: #fff; border-radius: 8px; padding: 9px 4px;
   font-family: var(--font); font-weight: 700; cursor: pointer; font-size: 13px;
@@ -372,3 +372,50 @@ input:focus, select:focus { outline: 2px solid var(--primary-light); border-colo
 .tab-cerrar { border: 0; background: transparent; cursor: pointer; font-size: 14px; line-height: 1; padding: 2px 4px; border-radius: 6px; }
 .tab-cerrar:hover { background: #f3d9d9; }
 .tab-nueva { padding: 7px 12px; border-style: dashed; }
+
+/* ============ mejoras de uso: cobro agil, kilos, confirmaciones ============ */
+.modal-cobro { width: 560px; }
+.modal-cobro .cobro-total-grande { font-size: 52px; line-height: 1.1; margin-bottom: 2px; font-variant-numeric: tabular-nums; }
+.cobro-metodos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.cobro-metodos .metodo-btn, .peso-modo .metodo-btn { padding: 12px 6px; font-size: 14px; }
+.peso-modo { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.input-grande { font-size: 24px !important; font-weight: 700; padding: 12px 14px !important; text-align: right; font-variant-numeric: tabular-nums; }
+.modal-cobro .cobro-rapido button, #peso-rapidos button { padding: 12px 4px; font-size: 14px; }
+#peso-rapidos { grid-template-columns: repeat(5, 1fr); }
+.cambio-box.falta { background: #fde8e8; }
+.cambio-box.falta span, .cambio-box.falta strong { color: var(--danger-dark); }
+.cobro-extra { border: 1px dashed var(--border); border-radius: 9px; padding: 8px 12px; }
+.cobro-extra summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); }
+.fiado-box { margin-top: 4px; border-top: 1px dashed #ccc; padding-top: 10px; }
+.check-peso {
+  flex-direction: row !important; align-items: flex-start; gap: 10px !important;
+  background: var(--primary-light); border-radius: 9px; padding: 10px 12px; font-weight: 500 !important;
+}
+.check-peso input { margin-top: 3px; width: 18px; height: 18px; accent-color: var(--primary); flex: none; }
+.peso-badge { margin-left: 6px; font-size: 11px; }
+small { color: var(--muted); font-weight: 500; font-size: 11px; margin-left: 2px; }
+.cantidad-control .unidad { color: var(--muted); font-weight: 700; font-size: 13px; margin-left: 4px; }
+#modal-confirmar { z-index: 250; }
+.confirmar-msg { font-size: 16px; line-height: 1.5; padding: 4px 0; }
+#modal-peso .estado-info strong { font-size: 15px; }
+
+/* el producto recien agregado se destaca un instante */
+@keyframes recien { from { background: #c9efe0; } to { background: transparent; } }
+#tabla-carrito tr.fila-nueva { animation: recien 1.2s ease-out; }
+
+/* foco visible en botones (se opera mucho con teclado) */
+.btn:focus-visible, .metodo-btn:focus-visible, .cobro-rapido button:focus-visible {
+  outline: 3px solid var(--primary-light); outline-offset: 1px; border-color: var(--primary);
+}
+.btn-primary:focus-visible, .btn-danger:focus-visible { outline-color: #9ad8c5; }
+
+/* buscador de venta mas grande y total mas legible */
+.search-wrap input { font-size: 19px; padding: 14px 14px 14px 44px; }
+.btn-cobrar { font-size: 20px; padding: 20px; }
+.tot-amount { font-size: 42px; }
+.sug-item { padding: 12px 14px; font-size: 15px; }
+.sug-item.colocada { box-shadow: inset 4px 0 0 var(--primary); }
+
+.cobro-bloque { display: flex; flex-direction: column; gap: 12px; }
+.categoria-fila { display: grid; grid-template-columns: 1fr 80px auto; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.categoria-fila input { width: 100%; }

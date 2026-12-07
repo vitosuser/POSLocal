@@ -11,7 +11,8 @@ const api = {
     listar: (filtro) => invoke('productos:list', filtro),
     obtener: (codigo) => invoke('productos:get', codigo),
     guardar: (producto) => invoke('productos:save', producto),
-    eliminar: (codigo) => invoke('productos:remove', codigo)
+    eliminar: (codigo) => invoke('productos:remove', codigo),
+    renombrarCategoria: (desde, hasta) => invoke('productos:renombrarCategoria', { desde, hasta })
   },
   ventas: {
     crear: (datos) => invoke('ventas:create', datos),

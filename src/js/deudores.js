@@ -60,7 +60,7 @@ async function guardarDeudorForm () {
 }
 
 async function eliminarDeudor (f) {
-  if (!confirm(`¿Eliminar al deudor "${f.nombre}"? Solo se puede si no debe nada.`)) return
+  if (!await confirmar(`¿Eliminar al deudor "${f.nombre}"? Solo se puede si no debe nada.`, { peligro: true })) return
   const r = await window.api.deudores.eliminar(f.dni)
   if (!r.ok) { toast(r.error, 'error'); return }
   toast('Deudor eliminado')
@@ -92,7 +92,7 @@ async function aplicarPagoDeudor () {
 async function cancelarDeudaDeudor () {
   if (!deudorPago) return
   if (!(Number(deudorPago.deuda) > 0)) return toast('El deudor no tiene deuda pendiente', 'error')
-  if (!confirm(`¿Cancelar toda la deuda de "${deudorPago.nombre}" (${fmtMoneda(deudorPago.deuda)})?`)) return
+  if (!await confirmar(`¿Cancelar toda la deuda de "${deudorPago.nombre}" (${fmtMoneda(deudorPago.deuda)})?`, { peligro: true })) return
   const r = await window.api.deudores.pago({ dni: deudorPago.dni, monto: deudorPago.deuda })
   if (!r.ok) { toast(r.error, 'error'); return }
   modalCerrar('modal-pago-deudor')

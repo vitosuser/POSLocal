@@ -8,6 +8,11 @@ let productoEditando = null // codigo_barras original mientras se edita
 function initProductos () {
   $('#btn-nuevo-producto').addEventListener('click', () => abrirModalProducto())
   $('#btn-guardar-producto').addEventListener('click', guardarProductoForm)
+  $('#btn-categorias').addEventListener('click', abrirCategorias)
+  // un producto suelto normalmente no lleva stock (se puede volver a marcar)
+  $('#p-por-peso').addEventListener('change', (e) => {
+    if (e.target.checked) $('#p-controla-stock').checked = false
+  })
   let buscarTimer = null
   $('#buscar-productos').addEventListener('input', (e) => {
     clearTimeout(buscarTimer)
@@ -76,6 +81,8 @@ function abrirModalProducto (codigoPrecargado = '') {
   $('#p-precio').value = ''
   $('#p-costo').value = ''
   $('#p-activo').value = '1'
+  $('#p-por-peso').checked = false
+  $('#p-controla-stock').checked = true
   modal.classList.remove('oculto')
   setTimeout(() => $('#p-codigo').focus(), 30)
 }
@@ -93,6 +100,8 @@ function editarProducto (p) {
   $('#p-precio').value = p.precio / 100
   $('#p-costo').value = p.costo / 100
   $('#p-activo').value = p.activo ? '1' : '0'
+  $('#p-por-peso').checked = !!p.por_peso
+  $('#p-controla-stock').checked = controlaStock(p)
   $('#modal-producto').classList.remove('oculto')
   setTimeout(() => $('#p-nombre').select(), 30)
 }
@@ -109,7 +118,9 @@ async function guardarProductoForm () {
     stock_minimo: $('#p-stock-minimo').value,
     precio: aCentavos($('#p-precio').value),
     costo: aCentavos($('#p-costo').value),
-    activo: $('#p-activo').value === '1'
+    activo: $('#p-activo').value === '1',
+    por_peso: $('#p-por-peso').checked,
+    controla_stock: $('#p-controla-stock').checked
   }
   if (productoEditando) datos.codigo_original = productoEditando
   if (!datos.codigo_barras) return toast('El código de barras es obligatorio', 'error')
@@ -140,8 +151,52 @@ async function guardarProductoForm () {
   $('#buscador-venta').focus()
 }
 
+// ---------- edicion de categorias ----------
+
+function categoriasConConteo () {
+  const mapa = new Map()
+  for (const p of App.productosCache) {
+    if (!p.categoria) continue
+    mapa.set(p.categoria, (mapa.get(p.categoria) || 0) + 1)
+  }
+  return [...mapa.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0]), 'es', { sensitivity: 'base' }))
+}
+
+function abrirCategorias () {
+  renderCategorias()
+  modalAbrir('modal-categorias')
+}
+
+function renderCategorias () {
+  const cont = $('#categorias-lista')
+  const lista = categoriasConConteo()
+  cont.innerHTML = lista.length ? '' : '<div class="vacio">Todavía no hay categorías: se crean al cargar productos.</div>'
+  for (const [nombre, n] of lista) {
+    const fila = document.createElement('div')
+    fila.className = 'categoria-fila'
+    fila.innerHTML = `<input type="text" value="${esc(nombre)}" maxlength="60" autocomplete="off">
+      <span class="muted">${n} prod.</span>
+      <button type="button" class="btn btn-small btn-primary">Guardar</button>`
+    const input = fila.querySelector('input')
+    const guardar = async () => {
+      const nuevo = input.value.trim()
+      if (nuevo === nombre) return toast('Sin cambios')
+      if (!nuevo && !await confirmar(`¿Dejar sin categoría a los ${n} productos de "${nombre}"?`, { aceptar: 'Quitar categoría', peligro: true })) return
+      const r = await window.api.productos.renombrarCategoria(nombre, nuevo)
+      if (!r.ok) { toast(r.error, 'error'); return }
+      toast(`Categoría actualizada (${r.datos.actualizados} productos) ✓`)
+      await cargarProductos()
+      renderProductos()
+      renderCategorias()
+    }
+    fila.querySelector('button').addEventListener('click', guardar)
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); guardar() } })
+    cont.appendChild(fila)
+  }
+}
+
 async function eliminarProducto (p) {
-  if (!confirm(`¿Eliminar "${p.nombre}"? Los historiales de ventas se conservan.`)) return
+  if (!await confirmar(`¿Eliminar "${p.nombre}"? Los historiales de ventas se conservan.`, { peligro: true })) return
   const r = await window.api.productos.eliminar(p.codigo_barras)
   if (!r.ok) { toast(r.error, 'error'); return }
   toast('Producto eliminado')
@@ -160,8 +215,9 @@ function renderProductos () {
 
   for (const p of lista) {
     const tr = document.createElement('tr')
-    const stockBajo = p.activo && p.stock <= p.stock_minimo && p.stock > 0
-    const sinStock = p.activo && p.stock <= 0
+    const lleva = controlaStock(p)
+    const stockBajo = lleva && p.activo && p.stock <= p.stock_minimo && p.stock > 0
+    const sinStock = lleva && p.activo && p.stock <= 0
     const chip = !p.activo
       ? '<span class="estado-chip anulada">Inactivo</span>'
       : sinStock
@@ -171,13 +227,13 @@ function renderProductos () {
           : '<span class="estado-chip completada">Activo</span>'
     tr.innerHTML = `
       <td class="mono">${esc(p.codigo_barras)}</td>
-      <td><strong>${esc(p.nombre)}</strong></td>
+      <td><strong>${esc(p.nombre)}</strong>${p.por_peso ? ' <span class="badge peso-badge">por kg</span>' : ''}</td>
       <td>${esc(p.marca || '—')}</td>
       <td>${esc(p.categoria || '—')}</td>
-      <td class="num">${fmtMoneda(p.precio)}</td>
+      <td class="num">${fmtMoneda(p.precio)}${p.por_peso ? '<small>/kg</small>' : ''}</td>
       <td class="num">${fmtMoneda(p.costo)}</td>
-      <td class="num">${fmtStock(p.stock)}</td>
-      <td class="num">${fmtStock(p.stock_minimo)}</td>
+      <td class="num">${lleva ? fmtCantidad(p, p.stock) : '<span class="muted">—</span>'}</td>
+      <td class="num">${lleva ? fmtCantidad(p, p.stock_minimo) : '<span class="muted">—</span>'}</td>
       <td>${chip}</td>
       <td class="acciones">
         <button type="button" class="btn btn-small" data-accion="editar">Editar</button>

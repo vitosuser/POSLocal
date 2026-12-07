@@ -273,3 +273,60 @@ test('filtros de fecha usan idx_ventas_fecha y listarVentas soporta sinItems', (
   assert.equal(tot.porMetodo.Efectivo, 200)
   db.close()
 })
+
+test('producto por peso: se guarda, se conserva y se vende en kilos fraccionados', () => {
+  const db = openDb(tempDir())
+  let p = store.guardarProducto(db, { codigo_barras: '2000001', nombre: 'Alimento granel', precio: 180000, costo: 120000, stock: 25, por_peso: true })
+  assert.equal(p.por_peso, 1)
+  // editar sin mandar por_peso no lo pierde
+  p = store.guardarProducto(db, { codigo_barras: '2000001', nombre: 'Alimento granel', precio: 190000 })
+  assert.equal(p.por_peso, 1)
+  const v = store.crearVenta(db, { items: [{ codigo: '2000001', cantidad: 1.25 }], recibido: 237500 })
+  assert.equal(v.total, 237500)
+  assert.equal(store.obtenerProducto(db, '2000001').stock, 23.75)
+  p = store.guardarProducto(db, { codigo_barras: '2000001', nombre: 'Alimento granel', por_peso: false })
+  assert.equal(p.por_peso, 0)
+  db.close()
+})
+
+test('producto sin control de stock: vender y anular no tocan el stock', () => {
+  const db = openDb(tempDir())
+  store.guardarProducto(db, { codigo_barras: 'S1', nombre: 'Suelto', precio: 180000, stock: 0, por_peso: true, controla_stock: false })
+  assert.equal(store.obtenerProducto(db, 'S1').controla_stock, 0)
+  // sin stock cargado igual se puede vender
+  const v = store.crearVenta(db, { items: [{ codigo: 'S1', cantidad: 0.347, monto: 62500 }], recibido: 62500 })
+  assert.equal(v.total, 62500, 'respeta el monto ingresado, redondeado al peso')
+  assert.equal(store.obtenerProducto(db, 'S1').stock, 0)
+  assert.equal(store.movimientosStock(db, 'S1').length, 0, 'no genera movimientos')
+  store.anularVenta(db, v.ventaId)
+  assert.equal(store.obtenerProducto(db, 'S1').stock, 0)
+  assert.throws(() => store.ajustarStock(db, { codigo_barras: 'S1', cantidad: 5 }), /no lleva control de stock/)
+  // editar sin mandar controla_stock lo conserva; por defecto un producto nuevo si controla
+  store.guardarProducto(db, { codigo_barras: 'S1', nombre: 'Suelto', precio: 190000 })
+  assert.equal(store.obtenerProducto(db, 'S1').controla_stock, 0)
+  assert.equal(store.guardarProducto(db, { codigo_barras: 'N1', nombre: 'Normal', stock: 3 }).controla_stock, 1)
+  db.close()
+})
+
+test('producto por peso sin monto redondea al peso; un monto incoherente se ignora', () => {
+  const db = openDb(tempDir())
+  store.guardarProducto(db, { codigo_barras: 'S2', nombre: 'Suelto', precio: 180000, por_peso: true, controla_stock: false })
+  let v = store.crearVenta(db, { items: [{ codigo: 'S2', cantidad: 0.347 }], recibido: 99999999 })
+  assert.equal(v.total, 62500) // 624,60 -> 625,00
+  v = store.crearVenta(db, { items: [{ codigo: 'S2', cantidad: 0.347, monto: 1 }], recibido: 99999999 })
+  assert.equal(v.total, 62500, 'un monto que no corresponde a los gramos no se acepta')
+  db.close()
+})
+
+test('renombrar categoria fusiona o vacia la categoria de los productos', () => {
+  const db = openDb(tempDir())
+  store.guardarProducto(db, { codigo_barras: 'A', nombre: 'A', categoria: 'Limpieza' })
+  store.guardarProducto(db, { codigo_barras: 'B', nombre: 'B', categoria: 'Limpieza' })
+  store.guardarProducto(db, { codigo_barras: 'C', nombre: 'C', categoria: 'Higiene' })
+  assert.equal(store.renombrarCategoria(db, 'Limpieza', 'Higiene').actualizados, 2)
+  assert.equal(store.obtenerProducto(db, 'A').categoria, 'Higiene')
+  store.renombrarCategoria(db, 'Higiene', '')
+  assert.equal(store.obtenerProducto(db, 'C').categoria, '')
+  assert.throws(() => store.renombrarCategoria(db, '', 'x'))
+  db.close()
+})

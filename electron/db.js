@@ -136,7 +136,11 @@ const MIGRATIONS = [
   CREATE INDEX IF NOT EXISTS idx_compras_fecha ON compras(fecha);
   CREATE INDEX IF NOT EXISTS idx_compras_proveedor ON compras(proveedor_id);
   CREATE INDEX IF NOT EXISTS idx_compras_items_compra ON compras_items(compra_id);
-  `
+  `,
+  // ---- v6: productos que se venden por peso (precio por kilo) ----
+  `ALTER TABLE productos ADD COLUMN por_peso INTEGER NOT NULL DEFAULT 0;`,
+  // ---- v7: productos que no llevan control de stock (sueltos, servicios) ----
+  `ALTER TABLE productos ADD COLUMN controla_stock INTEGER NOT NULL DEFAULT 1;`
 ]
 
 const SETTING_DEFAULTS = {

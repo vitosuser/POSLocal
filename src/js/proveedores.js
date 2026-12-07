@@ -46,7 +46,7 @@ async function guardarProveedorForm () {
 }
 
 async function eliminarProveedor (p) {
-  if (!confirm(`¿Eliminar al proveedor "${p.nombre}"?`)) return
+  if (!await confirmar(`¿Eliminar al proveedor "${p.nombre}"?`, { peligro: true })) return
   const r = await window.api.proveedores.eliminar(p.id)
   if (!r.ok) { toast(r.error, 'error'); return }
   toast('Proveedor eliminado')

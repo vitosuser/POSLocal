@@ -93,7 +93,7 @@ async function verVenta (id) {
 
 async function anularVentaActual () {
   if (!historialActual || historialActual.estado !== 'completada') return
-  if (!confirm(`¿Anular la venta N° ${historialActual.id}? Se repondrá el stock.`)) return
+  if (!await confirmar(`¿Anular la venta N° ${historialActual.id}? Se repondrá el stock.`, { peligro: true })) return
   const r = await window.api.ventas.anular(historialActual.id)
   if (!r.ok) { toast(r.error, 'error'); return }
   toast('Venta anulada')

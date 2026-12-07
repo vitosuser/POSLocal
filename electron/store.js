@@ -61,24 +61,32 @@ function guardarProductoTx (db, datos) {
   const categoria = String(datos.categoria || '').trim()
   const marca = String(datos.marca || '').trim()
   const activo = datos.activo === false || datos.activo === 0 ? 0 : 1
+  // controla_stock: por defecto si; si no viene al editar se conserva
+  const controlaStock = datos.controla_stock === undefined || datos.controla_stock === null
+    ? (existente ? (Number(existente.controla_stock) === 0 ? 0 : 1) : 1)
+    : (datos.controla_stock === false || datos.controla_stock === 0 || datos.controla_stock === '0' ? 0 : 1)
+  // por_peso: si no viene en los datos se conserva el valor actual
+  const porPeso = datos.por_peso === undefined || datos.por_peso === null
+    ? (existente ? Number(existente.por_peso) || 0 : 0)
+    : (datos.por_peso === true || datos.por_peso === 1 || datos.por_peso === '1' ? 1 : 0)
 
   if (filaOriginal) {
-    db.prepare(`UPDATE productos SET codigo_barras=?, nombre=?, categoria=?, marca=?, precio=?, costo=?, stock=?, stock_minimo=?, activo=?, actualizado_en=? WHERE codigo_barras=?`)
-      .run(codigo, nombre, categoria, marca, precio, costo, stock, stockMinimo, activo, isoLocal(), original)
+    db.prepare(`UPDATE productos SET codigo_barras=?, nombre=?, categoria=?, marca=?, precio=?, costo=?, stock=?, stock_minimo=?, activo=?, por_peso=?, controla_stock=?, actualizado_en=? WHERE codigo_barras=?`)
+      .run(codigo, nombre, categoria, marca, precio, costo, stock, stockMinimo, activo, porPeso, controlaStock, isoLocal(), original)
     // mantener vinculado el historial (ventas, movimientos, compras) al nuevo codigo
     for (const tabla of ['ventas_items', 'stock_movimientos', 'compras_items']) {
       db.prepare(`UPDATE ${tabla} SET codigo_barras = ? WHERE codigo_barras = ?`).run(codigo, original)
     }
   } else if (existente) {
-    db.prepare(`UPDATE productos SET nombre=?, categoria=?, marca=?, precio=?, costo=?, stock=?, stock_minimo=?, activo=?, actualizado_en=? WHERE codigo_barras=?`)
-      .run(nombre, categoria, marca, precio, costo, stock, stockMinimo, activo, isoLocal(), codigo)
+    db.prepare(`UPDATE productos SET nombre=?, categoria=?, marca=?, precio=?, costo=?, stock=?, stock_minimo=?, activo=?, por_peso=?, controla_stock=?, actualizado_en=? WHERE codigo_barras=?`)
+      .run(nombre, categoria, marca, precio, costo, stock, stockMinimo, activo, porPeso, controlaStock, isoLocal(), codigo)
   } else {
-    db.prepare(`INSERT INTO productos (codigo_barras, nombre, categoria, marca, precio, costo, stock, stock_minimo, activo)
-                VALUES (?,?,?,?,?,?,?,?,?)`)
-      .run(codigo, nombre, categoria, marca, precio, costo, stock, stockMinimo, activo)
+    db.prepare(`INSERT INTO productos (codigo_barras, nombre, categoria, marca, precio, costo, stock, stock_minimo, activo, por_peso, controla_stock)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(codigo, nombre, categoria, marca, precio, costo, stock, stockMinimo, activo, porPeso, controlaStock)
   }
   // todo cambio de stock desde el formulario queda auditado
-  if (stockPrevio !== null) {
+  if (stockPrevio !== null && controlaStock) {
     const delta = Number((stock - stockPrevio).toFixed(3))
     if (delta !== 0) {
       db.prepare(`INSERT INTO stock_movimientos (codigo_barras, tipo, cantidad, stock_resultante, nota, fecha)
@@ -87,6 +95,17 @@ function guardarProductoTx (db, datos) {
     }
   }
   return obtenerProducto(db, codigo)
+}
+
+// Renombra una categoria en todos los productos. Si "hasta" ya existe, se fusionan;
+// si queda vacia, los productos quedan sin categoria.
+function renombrarCategoria (db, desde, hasta) {
+  const origen = String(desde == null ? '' : desde).trim()
+  const destino = String(hasta == null ? '' : hasta).trim()
+  if (!origen) throw new Error('Categoría de origen inválida')
+  const info = db.prepare(`UPDATE productos SET categoria = ?, actualizado_en = ? WHERE categoria = ?`)
+    .run(destino, isoLocal(), origen)
+  return { actualizados: Number(info.changes) }
 }
 
 function eliminarProducto (db, codigo) {
@@ -111,6 +130,7 @@ function crearVenta (db, datos) {
     // consolidar por codigo: si el mismo producto viene en varias lineas,
     // se valida el stock contra la cantidad total y se descuenta una sola vez
     const consolidados = new Map()
+    const montos = new Map() // monto fijo (centavos) para productos por peso
     const getProdNombre = db.prepare('SELECT nombre FROM productos WHERE codigo_barras = ?')
     for (const it of items) {
       const cod = String(it && it.codigo != null ? it.codigo : '').trim()
@@ -120,6 +140,9 @@ function crearVenta (db, datos) {
         throw new Error(`Cantidad invalida para "${p ? p.nombre : cod}"`)
       }
       consolidados.set(cod, (consolidados.get(cod) || 0) + cant)
+      if (it.monto !== undefined && it.monto !== null && Number.isFinite(Number(it.monto))) {
+        montos.set(cod, (montos.get(cod) || 0) + Math.round(Number(it.monto)))
+      }
     }
     const getProd = db.prepare('SELECT * FROM productos WHERE codigo_barras = ?')
     const filas = []
@@ -132,12 +155,13 @@ function crearVenta (db, datos) {
       if (!(cantidad > 0) || !Number.isFinite(cantidad)) {
         throw new Error(`Cantidad invalida para "${p.nombre}"`)
       }
-      if (p.stock < cantidad) {
+      const controla = Number(p.controla_stock) !== 0
+      if (controla && p.stock < cantidad) {
         throw new Error(`Stock insuficiente de "${p.nombre}" (disponible: ${fmtStock(p.stock)})`)
       }
-      const totalLinea = Math.round(p.precio * cantidad)
+      const totalLinea = totalDeLinea(p, cantidad, montos.get(codigo))
       subtotal += totalLinea
-      filas.push({ p, cantidad, totalLinea })
+      filas.push({ p, cantidad, totalLinea, controla })
     }
 
     const descuento = Math.min(Math.max(Math.round(Number(datos.descuento) || 0), 0), subtotal)
@@ -178,6 +202,7 @@ function crearVenta (db, datos) {
                             VALUES (?,?,?,?,?,?)`)
     for (const f of filas) {
       insItem.run(ventaId, f.p.codigo_barras, f.p.nombre, f.cantidad, f.p.precio, f.p.costo, f.totalLinea)
+      if (!f.controla) continue // producto sin control de stock
       const nuevo = Number((f.p.stock - f.cantidad).toFixed(3))
       updStock.run(nuevo, isoLocal(), f.p.codigo_barras)
       mov.run(f.p.codigo_barras, 'venta', f.cantidad, nuevo, '', fecha)
@@ -189,6 +214,19 @@ function crearVenta (db, datos) {
 
     return { ventaId, subtotal, descuento, total, cambio, metodo, fecha, es_fiado: esFiado ? 1 : 0, deudor_dni: esFiado ? deudorDni : '', fiador_dni: esFiado ? deudorDni : '', monto_fiado: montoFiado }
   })
+}
+
+// Total de una linea. Productos por peso: se redondea al peso entero; si el
+// cajero ingreso un monto (en lugar de gramos) se respeta ese monto siempre que
+// sea coherente con la cantidad (diferencia dentro de la precision de 1 gramo).
+function totalDeLinea (p, cantidad, monto) {
+  if (!Number(p.por_peso)) return Math.round(p.precio * cantidad)
+  const calculado = Math.round((p.precio * cantidad) / 100) * 100
+  if (monto !== undefined && monto >= 0) {
+    const tolerancia = Math.ceil(p.precio * 0.001) + 100
+    if (Math.abs(monto - p.precio * cantidad) <= tolerancia) return monto
+  }
+  return calculado
 }
 
 function obtenerVenta (db, id) {
@@ -250,14 +288,14 @@ function anularVenta (db, id) {
     if (venta.estado !== 'completada') throw new Error('La venta ya fue anulada')
 
     const items = db.prepare('SELECT * FROM ventas_items WHERE venta_id = ?').all(venta.id)
-    const getProd = db.prepare('SELECT stock FROM productos WHERE codigo_barras = ?')
+    const getProd = db.prepare('SELECT stock, controla_stock FROM productos WHERE codigo_barras = ?')
     const updStock = db.prepare(`UPDATE productos SET stock = ?, actualizado_en = ? WHERE codigo_barras = ?`)
     const mov = db.prepare(`INSERT INTO stock_movimientos (codigo_barras, tipo, cantidad, stock_resultante, nota, fecha)
                             VALUES (?,?,?,?,?,?)`)
     const fecha = isoLocal()
     for (const it of items) {
       const prod = getProd.get(it.codigo_barras)
-      if (prod) {
+      if (prod && Number(prod.controla_stock) !== 0) {
         const nuevo = Number((prod.stock + it.cantidad).toFixed(3))
         updStock.run(nuevo, isoLocal(), it.codigo_barras)
         mov.run(it.codigo_barras, 'anulacion', it.cantidad, nuevo, `Anulacion de venta N° ${venta.id}`, fecha)
@@ -301,6 +339,7 @@ function ajustarStock (db, datos) {
   return transaccion(db, () => {
     const p = obtenerProducto(db, codigo)
     if (!p) throw new Error('Producto no encontrado')
+    if (Number(p.controla_stock) === 0) throw new Error(`"${p.nombre}" no lleva control de stock`)
     const nuevo = Number((p.stock + cantidad).toFixed(3))
     if (nuevo < 0) throw new Error(`El stock no puede quedar negativo (actual: ${fmtStock(p.stock)})`)
     db.prepare(`UPDATE productos SET stock = ?, actualizado_en = ? WHERE codigo_barras = ?`)
@@ -774,7 +813,7 @@ function fmtMoneda (cents) {
 
 module.exports = {
   transaccion,
-  listarProductos, obtenerProducto, guardarProducto, eliminarProducto,
+  listarProductos, obtenerProducto, guardarProducto, eliminarProducto, renombrarCategoria,
   crearVenta, obtenerVenta, listarVentas, anularVenta, totalesDelDia,
   ajustarStock, movimientosStock,
   listarDeudores, obtenerDeudor, guardarDeudor, eliminarDeudor, registrarPagoDeudor, ajustarDeudaDeudor,

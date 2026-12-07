@@ -33,7 +33,7 @@ function abrirAjuste (p, tipo) {
   $('#mj-tipo').value = tipo
   $('#mj-cantidad').value = ''
   $('#mj-nota').value = ''
-  $('#mj-producto').innerHTML = `<strong>${esc(p.nombre)}</strong> — stock actual: ${fmtStock(p.stock)}`
+  $('#mj-producto').innerHTML = `<strong>${esc(p.nombre)}</strong> — stock actual: ${fmtCantidad(p, p.stock)}`
   modalAbrir('modal-ajuste-stock')
   setTimeout(() => $('#mj-cantidad').focus(), 30)
 }
@@ -90,12 +90,15 @@ function renderStock () {
   const vacio = $('#stock-vacio')
   body.innerHTML = ''
   const lista = buscarProductos(App.productosCache, stockFiltro)
-    .filter(p => !stockSoloBajo || p.stock <= p.stock_minimo)
+    .filter(p => !stockSoloBajo || (controlaStock(p) && p.stock <= p.stock_minimo))
 
   for (const p of lista) {
-    const bajo = p.stock <= p.stock_minimo
+    const lleva = controlaStock(p)
+    const bajo = lleva && p.stock <= p.stock_minimo
     const tr = document.createElement('tr')
-    const estado = p.stock <= 0
+    const estado = !lleva
+      ? '<span class="badge">Sin control</span>'
+      : p.stock <= 0
       ? '<span class="badge rojo">Sin stock</span>'
       : bajo
         ? '<span class="badge ambar">Bajo</span>'
@@ -104,16 +107,18 @@ function renderStock () {
       <td class="mono">${esc(p.codigo_barras)}</td>
       <td><strong>${esc(p.nombre)}</strong> ${p.activo ? '' : '<em class="inactivo">(inactivo)</em>'}</td>
       <td>${esc(p.categoria || '—')}</td>
-      <td class="num"><strong class="${bajo ? 'bajo-num' : ''}">${fmtStock(p.stock)}</strong></td>
-      <td class="num">${fmtStock(p.stock_minimo)}</td>
+      <td class="num"><strong class="${bajo ? 'bajo-num' : ''}">${lleva ? fmtCantidad(p, p.stock) : '—'}</strong></td>
+      <td class="num">${lleva ? fmtCantidad(p, p.stock_minimo) : '—'}</td>
       <td>${estado}</td>
       <td class="acciones">
-        <button type="button" class="btn btn-small" data-accion="reponer">Reponer</button>
-        <button type="button" class="btn btn-small" data-accion="ajustar">Ajustar</button>
+        ${lleva ? '<button type="button" class="btn btn-small" data-accion="reponer">Reponer</button>' : ''}
+        ${lleva ? '<button type="button" class="btn btn-small" data-accion="ajustar">Ajustar</button>' : ''}
         <button type="button" class="btn btn-small" data-accion="mov">Mov.</button>
       </td>`
-    tr.querySelector('[data-accion="reponer"]').addEventListener('click', () => abrirAjuste(p, 'compra'))
-    tr.querySelector('[data-accion="ajustar"]').addEventListener('click', () => abrirAjuste(p, 'ajuste'))
+    if (lleva) {
+      tr.querySelector('[data-accion="reponer"]').addEventListener('click', () => abrirAjuste(p, 'compra'))
+      tr.querySelector('[data-accion="ajustar"]').addEventListener('click', () => abrirAjuste(p, 'ajuste'))
+    }
     tr.querySelector('[data-accion="mov"]').addEventListener('click', () => verMovimientos(p))
     body.appendChild(tr)
   }
