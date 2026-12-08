@@ -145,9 +145,15 @@ function eliminarProducto (db, codigo) {
 
 // ---------------- Ventas ----------------
 
+// codigo con el que se guardan en ventas_items los productos agregados a mano
+const CODIGO_MANUAL = 'MANUAL'
+
 function crearVenta (db, datos) {
-  const items = Array.isArray(datos.items) ? datos.items : []
-  if (!items.length) throw new Error('No hay productos en la venta')
+  const todos = Array.isArray(datos.items) ? datos.items : []
+  if (!todos.length) throw new Error('No hay productos en la venta')
+  // items "de emergencia": solo nombre y precio, no existen en productos
+  const manuales = todos.filter(it => it && it.manual)
+  const items = todos.filter(it => !(it && it.manual))
 
   return transaccion(db, () => {
     // consolidar por codigo: si el mismo producto viene en varias lineas,
@@ -185,6 +191,17 @@ function crearVenta (db, datos) {
       const totalLinea = totalDeLinea(p, cantidad, montos.get(codigo))
       subtotal += totalLinea
       filas.push({ p, cantidad, totalLinea, controla })
+    }
+    for (const it of manuales) {
+      const nombre = String(it.nombre || '').trim().slice(0, 120)
+      const precio = Math.round(Number(it.precio))
+      const cantidad = Number(Number(it.cantidad ?? 1).toFixed(3))
+      if (!nombre) throw new Error('Falta el nombre del producto agregado a mano')
+      if (!(precio > 0) || !Number.isFinite(precio)) throw new Error(`Precio invalido para "${nombre}"`)
+      if (!(cantidad > 0) || !Number.isFinite(cantidad)) throw new Error(`Cantidad invalida para "${nombre}"`)
+      const totalLinea = Math.round(precio * cantidad)
+      subtotal += totalLinea
+      filas.push({ p: { codigo_barras: CODIGO_MANUAL, nombre, precio, costo: 0 }, cantidad, totalLinea, controla: false })
     }
 
     const descuento = Math.min(Math.max(Math.round(Number(datos.descuento) || 0), 0), subtotal)

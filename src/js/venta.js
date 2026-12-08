@@ -145,6 +145,17 @@ function initVenta () {
     })
   }
   initPeso()
+  $('#btn-manual-agregar').addEventListener('click', agregarManual)
+  for (const sel of ['#c-manual-nombre', '#c-manual-precio']) {
+    $(sel).addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { $('#buscador-venta').focus(); return }
+      if (e.key !== 'Enter') return
+      e.preventDefault()
+      e.stopPropagation()
+      if (sel === '#c-manual-nombre' && !$('#c-manual-precio').value) $('#c-manual-precio').focus()
+      else agregarManual()
+    })
+  }
   $('#btn-confirmar-cobro').addEventListener('click', confirmarCobro)
   const chkFiado = $('#c-es-fiado')
   if (chkFiado) chkFiado.addEventListener('change', () => {
@@ -744,7 +755,9 @@ function renderCarrito () {
     const peso = !!item.producto.por_peso
     tr.innerHTML = `
       <td><strong>${esc(item.producto.nombre)}</strong>
-        <span class="codigo-chip">${esc(item.producto.codigo_barras)}</span></td>
+        ${item.producto.manual
+          ? '<span class="codigo-chip manual">A mano</span>'
+          : `<span class="codigo-chip">${esc(item.producto.codigo_barras)}</span>`}</td>
       <td class="num">${f(item.producto.precio)}${peso ? '<small>/kg</small>' : ''}</td>
       <td class="num"><div class="cantidad-control">
         <button type="button" data-accion="menos">−</button>
@@ -787,6 +800,7 @@ function limpiarCarrito () {
 function revincularCarrito () {
   (Venta.pestanas.length ? Venta.pestanas : [{ carrito: Venta.carrito, nombre: 'Venta' }]).forEach(tab => {
     tab.carrito.forEach((item, codigo) => {
+      if (item.producto.manual) return // de emergencia: no existe en la base
       const fresco = (App.productosPorCodigo && App.productosPorCodigo.get(codigo)) ||
         App.productosCache.find(p => p.codigo_barras === codigo)
       if (!fresco) {
@@ -841,6 +855,23 @@ function abrirCobro () {
   pintarRapidos(total)
   modalAbrir('modal-cobro')
   enfocarCobro()
+}
+
+// producto de emergencia: solo nombre y precio, vive solo en esta venta
+// (no se guarda en productos ni mueve stock)
+function agregarManual () {
+  const nombre = $('#c-manual-nombre').value.trim()
+  const precio = aCentavos($('#c-manual-precio').value)
+  if (!nombre) { toast('Escribí el nombre del producto', 'error'); $('#c-manual-nombre').focus(); return }
+  if (!(precio > 0)) { toast('Escribí el precio', 'error'); $('#c-manual-precio').focus(); return }
+  const codigo = 'MANUAL-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)
+  const producto = { codigo_barras: codigo, nombre, precio, costo: 0, stock: 0, controla_stock: 0, por_peso: 0, activo: 1, manual: true }
+  Venta.carrito.set(codigo, { producto, cantidad: 1 })
+  ultimoAgregado = codigo
+  renderCarrito()
+  $('#c-manual-nombre').value = ''
+  $('#c-manual-precio').value = ''
+  $('#buscador-venta').focus()
 }
 
 function esEfectivo () { return Venta.metodoSeleccionado === 'Efectivo' }
@@ -964,6 +995,7 @@ async function confirmarCobro () {
     const items = []
     Venta.carrito.forEach((item, codigo) => {
       const it = { codigo, cantidad: item.cantidad }
+      if (item.producto.manual) { it.manual = true; it.nombre = item.producto.nombre; it.precio = item.producto.precio }
       if (item.producto.por_peso) it.monto = totalLinea(item)
       items.push(it)
     })

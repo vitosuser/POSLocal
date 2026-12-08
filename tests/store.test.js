@@ -345,3 +345,28 @@ test('busquedas sin resultado', () => {
   assert.equal(store.listarBusquedasFallidas(db).length, 0)
   db.close()
 })
+
+test('venta con producto de emergencia (solo nombre y precio)', () => {
+  const db = openDb(tempDir())
+  store.guardarProducto(db, { codigo_barras: 'm1', nombre: 'Correa', precio: 5000, stock: 3 })
+  const r = store.crearVenta(db, {
+    items: [
+      { codigo: 'm1', cantidad: 1 },
+      { codigo: 'MANUAL-abc', cantidad: 1, manual: true, nombre: 'Juguete soga', precio: 2500 }
+    ],
+    recibido: 10000
+  })
+  assert.equal(r.total, 7500)
+  assert.equal(r.cambio, 2500)
+  const v = store.obtenerVenta(db, r.ventaId)
+  const manual = v.items.find(i => i.nombre === 'Juguete soga')
+  assert.equal(manual.codigo_barras, 'MANUAL')
+  assert.equal(manual.total_linea, 2500)
+  assert.ok(!store.obtenerProducto(db, 'MANUAL'), 'no se crea en productos')
+  assert.equal(store.obtenerProducto(db, 'm1').stock, 2)
+  assert.throws(() => store.crearVenta(db, { items: [{ manual: true, nombre: '', precio: 100 }] }), /nombre/)
+  assert.throws(() => store.crearVenta(db, { items: [{ manual: true, nombre: 'X', precio: 0 }] }), /Precio/)
+  store.anularVenta(db, r.ventaId)
+  assert.equal(store.obtenerProducto(db, 'm1').stock, 3)
+  db.close()
+})

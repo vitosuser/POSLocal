@@ -386,6 +386,11 @@ input:focus, select:focus { outline: 2px solid var(--primary-light); border-colo
 .cambio-box.falta span, .cambio-box.falta strong { color: var(--danger-dark); }
 .cobro-extra { border: 1px dashed var(--border); border-radius: 9px; padding: 8px 12px; }
 .cobro-extra summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); }
+.carrito-manual { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-top: 1px dashed var(--border); }
+.carrito-manual-etq { font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.carrito-manual #c-manual-nombre { flex: 2; min-width: 0; }
+.carrito-manual #c-manual-precio { flex: 1; min-width: 0; max-width: 140px; }
+.codigo-chip.manual { color: var(--warning); border-color: var(--warning); }
 .fiado-box { margin-top: 4px; border-top: 1px dashed #ccc; padding-top: 10px; }
 .check-peso {
   flex-direction: row !important; align-items: flex-start; gap: 10px !important;

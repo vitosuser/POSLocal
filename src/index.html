@@ -95,6 +95,12 @@
                 <p>Escaneá productos para empezar la venta.</p>
               </div>
             </div>
+            <div class="carrito-manual" title="Producto de emergencia: se suma a esta venta, no se guarda en productos ni descuenta stock">
+              <span class="carrito-manual-etq">Sin cargar:</span>
+              <input id="c-manual-nombre" type="text" autocomplete="off" maxlength="120" placeholder="Nombre del producto">
+              <input id="c-manual-precio" type="number" step="0.01" min="0" placeholder="Precio">
+              <button type="button" id="btn-manual-agregar" class="btn">+ Agregar</button>
+            </div>
             <div class="carrito-foot">
               <div class="tot-title">TOTAL</div>
               <div class="tot-amount" id="total-carrito">$ 0,00</div>
