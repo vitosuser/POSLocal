@@ -140,7 +140,16 @@ const MIGRATIONS = [
   // ---- v6: productos que se venden por peso (precio por kilo) ----
   `ALTER TABLE productos ADD COLUMN por_peso INTEGER NOT NULL DEFAULT 0;`,
   // ---- v7: productos que no llevan control de stock (sueltos, servicios) ----
-  `ALTER TABLE productos ADD COLUMN controla_stock INTEGER NOT NULL DEFAULT 1;`
+  `ALTER TABLE productos ADD COLUMN controla_stock INTEGER NOT NULL DEFAULT 1;`,
+  // ---- v8: lo que se busco en la venta y no se encontro (para cargarlo despues) ----
+  `
+  CREATE TABLE IF NOT EXISTS busquedas_sin_resultado (
+    texto     TEXT PRIMARY KEY,                  -- normalizado (sin acentos, minusculas)
+    veces     INTEGER NOT NULL DEFAULT 1,
+    primera   TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    ultima    TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  `
 ]
 
 const SETTING_DEFAULTS = {

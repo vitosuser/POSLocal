@@ -104,6 +104,37 @@ function puntajeToken (token, campo, palabras) {
   return 0
 }
 
+// Forma "de oido": "vaca" y "baca", "jabon" y "jabón", "queso" y "keso" quedan
+// iguales. Se aplica sobre texto ya normalizado (sin acentos, minusculas).
+function fonetica (texto) {
+  return String(texto || '')
+    .replace(/c([ei])/g, 's$1')
+    .replace(/qu/g, 'k')
+    .replace(/gu([ei])/g, 'g$1')
+    .replace(/g([ei])/g, 'j$1')
+    .replace(/[cq]/g, 'k')
+    .replace(/[zx]/g, 's')
+    .replace(/[vw]/g, 'b')
+    .replace(/ll/g, 'y')
+    .replace(/h/g, '')
+    .replace(/([a-z])\1+/g, '$1')
+}
+
+// Raiz fonetica de una palabra, sin plural: "galletitas" y "galletita" coinciden.
+function raizFonetica (palabra) {
+  const f = fonetica(palabra)
+  if (f.length > 4 && f.endsWith('es')) return f.slice(0, -2)
+  if (f.length > 3 && f.endsWith('s')) return f.slice(0, -1)
+  return f
+}
+
+function puntajeFonetico (raizToken, raices) {
+  if (!raizToken || !raices.length) return 0
+  if (raices.includes(raizToken)) return 30
+  if (raizToken.length >= 3 && raices.some(r => r.startsWith(raizToken))) return 26
+  return 0
+}
+
 // Cache del texto normalizado: los productos se reemplazan al recargar la base,
 // asi que la identidad del objeto alcanza como clave.
 const indiceProductosCache = new WeakMap()
@@ -114,7 +145,11 @@ function indiceBusquedaProducto (p) {
   const nombre = normalizarBusqueda(p.nombre)
   const marca = normalizarBusqueda(p.marca)
   const categoria = normalizarBusqueda(p.categoria)
+  const raices = (texto) => texto ? texto.split(' ').map(raizFonetica).filter(Boolean) : []
   indice = {
+    nombreRaices: raices(nombre),
+    marcaRaices: raices(marca),
+    categoriaRaices: raices(categoria),
     codigoCompacto: codigo.replace(/\s+/g, ''),
     nombre,
     nombreCompacto: nombre.replace(/\s+/g, ''),
@@ -168,6 +203,14 @@ function buscarProductos (lista, consulta, opciones = {}) {
       if (puntajeNombre) mejor = Math.max(mejor, puntajeNombre + 10)
       mejor = Math.max(mejor, puntajeToken(token, marca, indice.marcaPalabras))
       mejor = Math.max(mejor, puntajeToken(token, categoria, indice.categoriaPalabras))
+      if (mejor < 30 && token.length >= 3) {
+        // ultimo recurso: ortografia "de oido" y plurales
+        const raiz = raizFonetica(token)
+        mejor = Math.max(mejor,
+          puntajeFonetico(raiz, indice.nombreRaices),
+          puntajeFonetico(raiz, indice.marcaRaices),
+          puntajeFonetico(raiz, indice.categoriaRaices))
+      }
       if (!mejor) { coincide = false; break }
       total += mejor
     }
@@ -185,6 +228,35 @@ function buscarProductos (lista, consulta, opciones = {}) {
 
   const ordenados = resultados.map(r => r.producto)
   return limite ? ordenados.slice(0, limite) : ordenados
+}
+
+// "¿Quisiste decir...?": cuando la busqueda normal no encuentra nada, devuelve los
+// productos con alguna palabra parecida (distancia de edicion sobre la forma fonetica).
+function sugerirProductos (lista, consulta, limite = 3) {
+  const tokens = normalizarBusqueda(consulta).split(' ').filter(t => t.length >= 3).map(fonetica)
+  if (!tokens.length) return []
+  const res = []
+  for (const p of (Array.isArray(lista) ? lista : [])) {
+    if (!p || !p.activo) continue
+    const i = indiceBusquedaProducto(p)
+    const palabras = [...i.nombrePalabras, ...i.marcaPalabras, ...i.categoriaPalabras].map(fonetica)
+    let aciertos = 0
+    let distancia = 0
+    for (const t of tokens) {
+      const max = Math.max(1, Math.floor(t.length / 3))
+      let mejor = Infinity
+      for (const w of palabras) {
+        if (Math.abs(w.length - t.length) > max) continue
+        const d = distanciaEdicion(t, w)
+        if (d < mejor) mejor = d
+      }
+      if (mejor <= max) { aciertos++; distancia += mejor }
+    }
+    if (aciertos) res.push({ p, aciertos, distancia })
+  }
+  res.sort((a, b) => b.aciertos - a.aciertos || a.distancia - b.distancia ||
+    String(a.p.nombre).localeCompare(String(b.p.nombre), 'es', { sensitivity: 'base' }))
+  return res.slice(0, limite).map(r => r.p)
 }
 
 // Filtro simple para listas que no son de productos (proveedores, deudores).

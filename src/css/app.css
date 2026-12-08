@@ -419,3 +419,27 @@ small { color: var(--muted); font-weight: 500; font-size: 11px; margin-left: 2px
 .cobro-bloque { display: flex; flex-direction: column; gap: 12px; }
 .categoria-fila { display: grid; grid-template-columns: 1fr 80px auto; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); }
 .categoria-fila input { width: 100%; }
+
+/* ---- ayuda para encontrar productos ---- */
+.modal-explorar { width: 720px; max-width: 96vw; }
+.modal-explorar .modal-body { display: flex; flex-direction: column; gap: 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  border: 1px solid var(--border); background: #fff; border-radius: 999px;
+  padding: 8px 16px; font-size: 15px; font-weight: 600; cursor: pointer;
+}
+.chip:hover { background: var(--primary-light); }
+.chip.seleccionado { background: var(--primary); border-color: var(--primary); color: #fff; }
+.chip small { font-weight: 400; opacity: .75; margin-left: 4px; }
+.explorar-lista { max-height: 46vh; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+.explorar-fila { display: flex; align-items: center; gap: 12px; padding: 12px 14px; cursor: pointer; border-bottom: 1px solid var(--border); }
+.explorar-fila:last-child { border-bottom: 0; }
+.explorar-fila:hover, .explorar-fila.colocada { background: var(--primary-light); }
+.explorar-fila .nombre { flex: 1; font-size: 16px; }
+.explorar-fila .precio { font-weight: 700; font-size: 18px; }
+.sin-resultado { padding: 14px; }
+.sin-resultado .titulo { font-weight: 700; margin-bottom: 6px; }
+.sin-resultado .acciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.sin-resultado .sug-item { padding: 8px 4px; }
+.busqueda-fila { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.busqueda-fila .texto { flex: 1; font-weight: 600; }

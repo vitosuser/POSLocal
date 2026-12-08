@@ -75,11 +75,17 @@ function initVenta () {
       const { cantidad, texto } = parseEntrada(input.value)
       cantidadPendiente = cantidad
       if (!texto) { ocultarSugerencias(); return }
-      buscarEnCache(texto).then(l => l.length ? mostrarSugerencias(l) : ocultarSugerencias())
+      buscarEnCache(texto).then(l => {
+        if (l.length) return mostrarSugerencias(l)
+        // sin resultados: ayudar en vez de quedarse mudo (los codigos numericos van por Enter)
+        if (/^\d+$/.test(texto)) return ocultarSugerencias()
+        mostrarSinResultado(texto)
+      })
     }, 50)
   })
 
   btnNuevo.addEventListener('click', () => abrirModalProducto())
+  initExplorar()
 
   // métodos de pago: selector principal
   const msel = $('#metodos-pago')
@@ -279,20 +285,14 @@ async function manejarEntrada (valorCrudo) {
   if (valor.length <= 24 && /^\d+$/.test(valor)) {
     const ok = await agregarPorCodigo(valor, cantidad)
     if (ok) { limpiarBuscador(); return }
-    // código desconocido → ofrecer crearlo
-    const crear = await confirmar(`El código ${valor} no existe. ¿Crear el producto ahora?`, { aceptar: 'Crear producto' })
-    if (crear) {
-      limpiarBuscador()
-      abrirModalProducto(valor)
-    } else {
-      $('#buscador-venta').focus()
-    }
+    // código desconocido → alta rápida (nombre + precio) y se suma a la venta
+    abrirSuelto('', valor, cantidad)
     return
   }
 
   const res = await buscarEnCache(valor)
   if (res.length === 0) {
-    toast('No se encontró ningún producto con ese nombre', 'error')
+    mostrarSinResultado(valor)
     return
   }
   if (res.length === 1) {
@@ -458,7 +458,7 @@ function aceptarPeso () {
 // ---------- sugerencias ----------
 
 function buscarEnCache (texto) {
-  return Promise.resolve(buscarProductos(App.productosCache, texto, { soloActivos: true, limite: 8 }))
+  return Promise.resolve(buscarProductos(App.productosCache, texto, { soloActivos: true, limite: 30 }))
 }
 
 function mostrarSugerencias (lista) {
@@ -479,6 +479,225 @@ function mostrarSugerencias (lista) {
     caja.appendChild(d)
   })
   caja.classList.remove('oculto')
+}
+
+// ---------- ayuda cuando no se encuentra ----------
+
+let ultimaBusquedaFallida = ''
+
+// Panel dentro del desplegable: "No encontré X" + parecidos + salidas guiadas.
+function mostrarSinResultado (texto) {
+  const caja = $('#sugerencias')
+  sugerenciasLista = []
+  sugerenciaIdx = 0
+  caja.innerHTML = ''
+  const panel = document.createElement('div')
+  panel.className = 'sin-resultado'
+  panel.innerHTML = `<div class="titulo">No encontré "${esc(texto)}"</div>`
+  const parecidos = sugerirProductos(App.productosCache, texto, 3)
+  if (parecidos.length) {
+    const t = document.createElement('div')
+    t.className = 'hint'
+    t.textContent = '¿Quisiste decir…?'
+    panel.appendChild(t)
+    parecidos.forEach(p => {
+      const d = document.createElement('div')
+      d.className = 'sug-item'
+      d.innerHTML = `<span class="sug-nombre">${esc(p.nombre)}${p.marca ? ` <em>(${esc(p.marca)})</em>` : ''}</span>
+        <span class="sug-precio">${fmtMoneda(p.precio)}${p.por_peso ? '/kg' : ''}</span>`
+      d.addEventListener('click', () => { const cant = cantidadPendiente; limpiarBuscador(); agregar(p, cant) })
+      panel.appendChild(d)
+    })
+  }
+  const acciones = document.createElement('div')
+  acciones.className = 'acciones'
+  const bExplorar = document.createElement('button')
+  bExplorar.type = 'button'
+  bExplorar.className = 'btn btn-primary'
+  bExplorar.textContent = 'Ver productos por categoría'
+  bExplorar.addEventListener('click', () => abrirExplorar(texto))
+  const bSuelto = document.createElement('button')
+  bSuelto.type = 'button'
+  bSuelto.className = 'btn'
+  bSuelto.textContent = 'No está cargado'
+  bSuelto.addEventListener('click', () => abrirSuelto(texto))
+  acciones.append(bExplorar, bSuelto)
+  panel.appendChild(acciones)
+  caja.appendChild(panel)
+  caja.classList.remove('oculto')
+  registrarBusquedaFallida(texto)
+}
+
+// Se anota una sola vez por texto (el panel se redibuja al escribir).
+function registrarBusquedaFallida (texto) {
+  const t = String(texto || '').trim()
+  if (!t || t === ultimaBusquedaFallida || !window.api.busquedas) return
+  ultimaBusquedaFallida = t
+  // se anota recien cuando deja de escribir; si siguio tipeando algo distinto, no era esta busqueda
+  clearTimeout(registrarBusquedaFallida.timer)
+  registrarBusquedaFallida.timer = setTimeout(() => {
+    const actual = parseEntrada($('#buscador-venta').value).texto
+    if (actual && actual !== t) { ultimaBusquedaFallida = ''; return }
+    window.api.busquedas.registrar(t).catch(() => {})
+  }, 1200)
+}
+
+// ---------- explorar productos por categoria ----------
+
+const Explorar = { categoria: null, idx: 0, filas: [] }
+
+function initExplorar () {
+  $('#btn-explorar').addEventListener('click', () => abrirExplorar(''))
+  $('#btn-explorar-suelto').addEventListener('click', () => {
+    const t = $('#explorar-filtro').value.trim()
+    modalCerrar('modal-explorar')
+    abrirSuelto(t)
+  })
+  const filtro = $('#explorar-filtro')
+  filtro.addEventListener('input', () => renderExplorarLista())
+  filtro.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (!Explorar.filas.length) return
+      Explorar.idx = (Explorar.idx + (e.key === 'ArrowDown' ? 1 : -1) + Explorar.filas.length) % Explorar.filas.length
+      resaltarExplorar()
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      const p = Explorar.filas[Explorar.idx]
+      if (p) elegirExplorado(p)
+    }
+  })
+  $('#btn-suelto-guardar').addEventListener('click', guardarSuelto)
+  $('#btn-suelto-completo').addEventListener('click', () => {
+    const codigo = sueltoCtx.codigo
+    modalCerrar('modal-suelto')
+    limpiarBuscador()
+    abrirModalProducto(codigo)
+    if ($('#suelto-nombre').value.trim()) $('#p-nombre').value = $('#suelto-nombre').value.trim()
+    if ($('#suelto-precio').value.trim()) $('#p-precio').value = $('#suelto-precio').value.trim()
+  })
+  for (const sel of ['#suelto-nombre', '#suelto-precio']) {
+    $(sel).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); guardarSuelto() } })
+  }
+}
+
+function abrirExplorar (texto = '') {
+  ocultarSugerencias()
+  Explorar.categoria = null
+  $('#explorar-filtro').value = texto
+  renderExplorarCategorias()
+  renderExplorarLista()
+  modalAbrir('modal-explorar')
+  setTimeout(() => $('#explorar-filtro').focus(), 30)
+}
+
+function renderExplorarCategorias () {
+  const cont = $('#explorar-categorias')
+  const activos = App.productosCache.filter(p => p.activo)
+  const mapa = new Map()
+  for (const p of activos) {
+    const c = p.categoria || 'Sin categoría'
+    mapa.set(c, (mapa.get(c) || 0) + 1)
+  }
+  const cats = [...mapa.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0]), 'es', { sensitivity: 'base' }))
+  cont.innerHTML = ''
+  const crear = (valor, etiqueta, n) => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'chip' + (Explorar.categoria === valor ? ' seleccionado' : '')
+    b.innerHTML = `${esc(etiqueta)}<small>${n}</small>`
+    b.addEventListener('click', () => {
+      Explorar.categoria = valor
+      renderExplorarCategorias()
+      renderExplorarLista()
+      $('#explorar-filtro').focus()
+    })
+    cont.appendChild(b)
+  }
+  crear(null, 'Todos', activos.length)
+  cats.forEach(([c, n]) => crear(c, c, n))
+}
+
+function renderExplorarLista () {
+  const cont = $('#explorar-lista')
+  let lista = App.productosCache.filter(p => p.activo)
+  if (Explorar.categoria !== null) {
+    lista = lista.filter(p => (p.categoria || 'Sin categoría') === Explorar.categoria)
+  }
+  const q = $('#explorar-filtro').value.trim()
+  lista = q
+    ? buscarProductos(lista, q, { soloActivos: true, limite: 100 })
+    : lista.slice().sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es', { sensitivity: 'base' }))
+  Explorar.filas = lista.slice(0, 200)
+  Explorar.idx = 0
+  cont.innerHTML = ''
+  if (!Explorar.filas.length) {
+    cont.innerHTML = '<div class="vacio">No hay productos con ese filtro.</div>'
+    return
+  }
+  Explorar.filas.forEach((p, i) => {
+    const f = document.createElement('div')
+    f.className = 'explorar-fila' + (i === 0 ? ' colocada' : '')
+    f.innerHTML = `<span class="nombre">${esc(p.nombre)}${p.marca ? ` <em>(${esc(p.marca)})</em>` : ''}</span>
+      <span class="precio">${fmtMoneda(p.precio)}${p.por_peso ? '/kg' : ''}</span>`
+    f.addEventListener('click', () => elegirExplorado(p))
+    cont.appendChild(f)
+  })
+}
+
+function resaltarExplorar () {
+  $$('#explorar-lista .explorar-fila').forEach((el, i) => {
+    el.classList.toggle('colocada', i === Explorar.idx)
+    if (i === Explorar.idx && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+function elegirExplorado (p) {
+  modalCerrar('modal-explorar')
+  limpiarBuscador()
+  agregar(p, null)
+}
+
+// ---------- producto que no esta cargado ----------
+
+let sueltoCtx = { codigo: '', cantidad: null } // codigo escaneado desconocido (vacio = sin codigo)
+
+function abrirSuelto (texto = '', codigo = '', cantidad = null) {
+  ocultarSugerencias()
+  sueltoCtx = { codigo, cantidad }
+  $('#suelto-nombre').value = codigo || /^\d+$/.test(texto) ? '' : texto
+  $('#suelto-precio').value = ''
+  $('#suelto-titulo').textContent = codigo ? `Código nuevo: ${codigo}` : 'Producto que no está cargado'
+  $('#suelto-hint').textContent = codigo
+    ? 'Este código todavía no está en el sistema. Escribí nombre y precio y queda cargado para siempre.'
+    : 'Escribí el nombre y el precio que dice el cartel. Se suma a la venta y queda guardado para que lo revisen después.'
+  $('#btn-suelto-completo').classList.toggle('oculto', !codigo)
+  modalAbrir('modal-suelto')
+  setTimeout(() => ($('#suelto-nombre').value ? $('#suelto-precio') : $('#suelto-nombre')).focus(), 30)
+}
+
+let guardandoSuelto = false
+async function guardarSuelto () {
+  if (guardandoSuelto) return
+  const nombre = $('#suelto-nombre').value.trim()
+  const precio = aCentavos($('#suelto-precio').value)
+  if (!nombre) return toast('Escribí el nombre del producto', 'error')
+  if (!(precio > 0)) return toast('Escribí el precio', 'error')
+  const { codigo: codigoNuevo, cantidad } = sueltoCtx
+  const codigo = codigoNuevo || 'SC-' + Date.now().toString(36).toUpperCase()
+  guardandoSuelto = true
+  try {
+    const r = await window.api.productos.guardar({
+      codigo_barras: codigo, nombre, categoria: codigoNuevo ? '' : 'Sin clasificar', precio,
+      controla_stock: false
+    })
+    if (!r.ok) return toast(r.error || 'No se pudo guardar', 'error')
+    await cargarProductos()
+    modalCerrar('modal-suelto')
+    const p = App.productosPorCodigo.get(codigo) || r.datos
+    limpiarBuscador()
+    agregar(p, cantidad)
+  } finally { guardandoSuelto = false }
 }
 
 function ocultarSugerencias () {

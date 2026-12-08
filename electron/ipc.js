@@ -66,6 +66,11 @@ function registrarIpc (ctx) {
   ipcMain.handle('productos:remove', conOK((codigo) => store.eliminarProducto(db, codigo)))
   ipcMain.handle('productos:renombrarCategoria', conOK((d) => store.renombrarCategoria(db, (d || {}).desde, (d || {}).hasta)))
 
+  // ---- Busquedas sin resultado ----
+  ipcMain.handle('busquedas:registrar', conOK((t) => store.registrarBusquedaFallida(db, t)))
+  ipcMain.handle('busquedas:listar', conOK(() => store.listarBusquedasFallidas(db)))
+  ipcMain.handle('busquedas:eliminar', conOK((t) => store.eliminarBusquedaFallida(db, t)))
+
   // ---- Ventas ----
   ipcMain.handle('ventas:create', conOK((d) => store.crearVenta(db, d || {})))
   ipcMain.handle('ventas:list', conOK((d) => store.listarVentas(db, d || {})))

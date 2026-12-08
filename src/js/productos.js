@@ -9,6 +9,7 @@ function initProductos () {
   $('#btn-nuevo-producto').addEventListener('click', () => abrirModalProducto())
   $('#btn-guardar-producto').addEventListener('click', guardarProductoForm)
   $('#btn-categorias').addEventListener('click', abrirCategorias)
+  $('#btn-busquedas').addEventListener('click', abrirBusquedas)
   // un producto suelto normalmente no lleva stock (se puede volver a marcar)
   $('#p-por-peso').addEventListener('change', (e) => {
     if (e.target.checked) $('#p-controla-stock').checked = false
@@ -245,4 +246,35 @@ function renderProductos () {
   }
 
   vacio.classList.toggle('oculto', lista.length > 0)
+}
+// ---------- busquedas sin resultado ----------
+
+async function abrirBusquedas () {
+  modalAbrir('modal-busquedas')
+  await renderBusquedas()
+}
+
+async function renderBusquedas () {
+  const cont = $('#busquedas-lista')
+  const r = await window.api.busquedas.listar()
+  const lista = r.ok ? r.datos : []
+  cont.innerHTML = lista.length ? '' : '<div class="vacio">Todavía no hay búsquedas sin resultado.</div>'
+  for (const b of lista) {
+    const fila = document.createElement('div')
+    fila.className = 'busqueda-fila'
+    fila.innerHTML = `<span class="texto">${esc(b.texto)}</span>
+      <span class="muted">${b.veces} ${b.veces === 1 ? 'vez' : 'veces'}</span>
+      <button type="button" class="btn btn-small btn-primary" data-acc="cargar">Cargar producto</button>
+      <button type="button" class="btn btn-small" data-acc="descartar">Descartar</button>`
+    fila.querySelector('[data-acc="cargar"]').addEventListener('click', () => {
+      modalCerrar('modal-busquedas')
+      abrirModalProducto()
+      $('#p-nombre').value = b.texto
+    })
+    fila.querySelector('[data-acc="descartar"]').addEventListener('click', async () => {
+      await window.api.busquedas.eliminar(b.texto)
+      renderBusquedas()
+    })
+    cont.appendChild(fila)
+  }
 }

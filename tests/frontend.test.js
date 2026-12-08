@@ -110,6 +110,11 @@ function crearApi () {
       openFolder: async () => ({ ok: true, datos: { path: '/tmp/elegida' } }),
       verificarCarpeta: async (ruta) => ({ ok: true, datos: { ruta: '/tmp/elegida', creada: false } })
     },
+    busquedas: {
+      registrar: async (t) => { (contadores.busquedas = contadores.busquedas || []).push(t); return { ok: true, datos: true } },
+      listar: async () => ({ ok: true, datos: [{ texto: 'gaseosa', veces: 3, primera: '', ultima: '' }] }),
+      eliminar: async () => ({ ok: true, datos: true })
+    },
     stock: {
       ajustar: async () => ({ ok: true, datos: { stock: 5 } }),
       movimientos: async () => ({ ok: true, datos: [] })
@@ -984,5 +989,108 @@ test('categorias: se listan y se renombran desde productos', async () => {
     click(kw, fila.querySelector('button'))
     await esperar(60)
     assert.equal(JSON.stringify(llamado), JSON.stringify(['Limpieza', 'Higiene']))
+  } finally { dom.window.close() }
+})
+
+test('busqueda: ortografia de oido y plurales', async () => {
+  const { dom } = await cargarApp()
+  try {
+    const w = dom.window
+    const lista = [
+      { codigo_barras: '1', nombre: 'Vacalola 2L', categoria: 'Bebidas', marca: '', activo: 1 },
+      { codigo_barras: '2', nombre: 'Galletitas Oreo', categoria: 'Galletitas', marca: '', activo: 1 },
+      { codigo_barras: '3', nombre: 'Jabón en polvo', categoria: 'Limpieza', marca: '', activo: 1 }
+    ]
+    const nombres = (q) => Array.from(w.buscarProductos(lista, q), p => p.nombre)
+    assert.deepEqual(nombres('bacalola'), ['Vacalola 2L'])
+    assert.deepEqual(nombres('galletita'), ['Galletitas Oreo'])
+    assert.deepEqual(nombres('oreos'), ['Galletitas Oreo'])
+    assert.deepEqual(nombres('habon'), ['Jabón en polvo'])
+    assert.deepEqual(nombres('zzzz'), [])
+    assert.equal(w.sugerirProductos(lista, 'jabonn polbo', 3)[0].nombre, 'Jabón en polvo')
+  } finally { dom.window.close() }
+})
+
+test('venta: sin resultados muestra ayuda, registra la busqueda y ofrece alternativas', async () => {
+  const { dom, document, kw, api } = await cargarApp()
+  try {
+    const input = document.querySelector('#buscador-venta')
+    input.value = 'deterjente'
+    input.dispatchEvent(new kw.Event('input', { bubbles: true }))
+    await new Promise(r => setTimeout(r, 300))
+    // "deterjente" es un typo tolerado: aparece normal, sin panel
+    assert.match(document.querySelector('#sugerencias').textContent, /Detergente 1L/)
+
+    input.value = 'queso rallado'
+    input.dispatchEvent(new kw.Event('input', { bubbles: true }))
+    await new Promise(r => setTimeout(r, 200))
+    const caja = document.querySelector('#sugerencias')
+    assert.ok(!caja.classList.contains('oculto'))
+    assert.match(caja.textContent, /No encontré "queso rallado"/)
+    assert.match(caja.textContent, /Ver productos por categoría/)
+    await new Promise(r => setTimeout(r, 1400))
+    assert.deepEqual(api.__contadores.busquedas, ['queso rallado'])
+  } finally { dom.window.close() }
+})
+
+test('venta: explorar por categoria muestra precios y agrega al carrito', async () => {
+  const { dom, document, kw } = await cargarApp()
+  try {
+    document.querySelector('#btn-explorar').dispatchEvent(new kw.MouseEvent('click', { bubbles: true }))
+    await new Promise(r => setTimeout(r, 60))
+    assert.ok(!document.querySelector('#modal-explorar').classList.contains('oculto'))
+    const chips = [...document.querySelectorAll('#explorar-categorias .chip')]
+    assert.ok(chips.some(c => /Limpieza/.test(c.textContent)))
+    chips.find(c => /Limpieza/.test(c.textContent)).dispatchEvent(new kw.MouseEvent('click', { bubbles: true }))
+    const filas = document.querySelectorAll('#explorar-lista .explorar-fila')
+    assert.equal(filas.length, 1)
+    assert.match(filas[0].textContent, /Detergente 1L/)
+    assert.match(filas[0].textContent, /24/)
+    filas[0].dispatchEvent(new kw.MouseEvent('click', { bubbles: true }))
+    await new Promise(r => setTimeout(r, 60))
+    assert.ok(document.querySelector('#modal-explorar').classList.contains('oculto'))
+    assert.match(document.querySelector('#carrito-body').textContent, /Detergente 1L/)
+  } finally { dom.window.close() }
+})
+
+test('venta: producto no cargado se crea como suelto y entra al carrito', async () => {
+  const { dom, document, kw, api } = await cargarApp()
+  try {
+    const input = document.querySelector('#buscador-venta')
+    input.value = 'queso rallado'
+    input.dispatchEvent(new kw.Event('input', { bubbles: true }))
+    await new Promise(r => setTimeout(r, 200))
+    const btn = [...document.querySelectorAll('#sugerencias button')].find(b => /No está cargado/.test(b.textContent))
+    btn.dispatchEvent(new kw.MouseEvent('click', { bubbles: true }))
+    assert.equal(document.querySelector('#suelto-nombre').value, 'queso rallado')
+    document.querySelector('#suelto-precio').value = '1500'
+    document.querySelector('#btn-suelto-guardar').dispatchEvent(new kw.MouseEvent('click', { bubbles: true }))
+    await new Promise(r => setTimeout(r, 120))
+    const g = api.__contadores.ultimoGuardar
+    assert.match(g.codigo_barras, /^SC-/)
+    assert.equal(g.nombre, 'queso rallado')
+    assert.equal(g.precio, 150000)
+    assert.equal(g.controla_stock, false)
+  } finally { dom.window.close() }
+})
+
+test('venta: codigo desconocido abre alta rapida (nombre + precio) y lo agrega a la venta', async () => {
+  const { dom, document, kw, api } = await cargarApp()
+  try {
+    const input = document.querySelector('#buscador-venta')
+    input.value = '7799999'
+    tocarEnter(document, kw, input)
+    await new Promise(r => setTimeout(r, 100))
+    assert.equal(document.querySelector('#modal-suelto').classList.contains('oculto'), false)
+    assert.match(document.querySelector('#suelto-titulo').textContent, /7799999/)
+    document.querySelector('#suelto-nombre').value = 'Fideos Matarazzo'
+    document.querySelector('#suelto-precio').value = '1200'
+    document.querySelector('#btn-suelto-guardar').dispatchEvent(new kw.MouseEvent('click', { bubbles: true }))
+    await new Promise(r => setTimeout(r, 120))
+    const g = api.__contadores.ultimoGuardar
+    assert.equal(g.codigo_barras, '7799999')
+    assert.equal(g.nombre, 'Fideos Matarazzo')
+    assert.equal(g.precio, 120000)
+    assert.equal(g.categoria, '')
   } finally { dom.window.close() }
 })

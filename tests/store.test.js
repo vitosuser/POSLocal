@@ -330,3 +330,18 @@ test('renombrar categoria fusiona o vacia la categoria de los productos', () => 
   assert.throws(() => store.renombrarCategoria(db, '', 'x'))
   db.close()
 })
+
+test('busquedas sin resultado', () => {
+  const db = openDb(tempDir())
+  assert.equal(store.registrarBusquedaFallida(db, 'Queso  RALLADO'), true)
+  store.registrarBusquedaFallida(db, 'queso rallado')
+  assert.equal(store.registrarBusquedaFallida(db, '779000123'), false, 'los codigos no se registran')
+  assert.equal(store.registrarBusquedaFallida(db, ' '), false)
+  const l = store.listarBusquedasFallidas(db)
+  assert.equal(l.length, 1)
+  assert.equal(l[0].texto, 'queso rallado')
+  assert.equal(l[0].veces, 2)
+  store.eliminarBusquedaFallida(db, 'queso rallado')
+  assert.equal(store.listarBusquedasFallidas(db).length, 0)
+  db.close()
+})

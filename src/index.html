@@ -68,6 +68,7 @@
             <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.7-3.7"/></svg>
             <input id="buscador-venta" type="text" autocomplete="off" spellcheck="false"
                    placeholder="Escaneá o escribí el código / nombre del producto..." autofocus>
+            <button id="btn-explorar" class="btn btn-ghost" type="button" title="Ver productos por categoría">Ver productos</button>
             <button id="btn-agregar-lista" class="btn btn-ghost" type="button" title="Agregar a la lista">+ Agregar listado</button>
             <div id="sugerencias" class="sugerencias oculto"></div>
           </div>
@@ -146,6 +147,7 @@
               <option value="">Todas las categorías</option>
             </select>
             <button id="btn-categorias" class="btn" type="button">Categorías</button>
+            <button id="btn-busquedas" class="btn" type="button" title="Lo que se buscó en la venta y no se encontró">Sin resultado</button>
             <button id="btn-nuevo-producto" class="btn btn-primary">+ Nuevo producto</button>
           </div>
         </header>
@@ -708,6 +710,64 @@
       </div>
       <footer class="modal-footer">
         <button class="btn btn-primary" data-cerrar="modal-categorias" type="button">Listo</button>
+      </footer>
+    </div>
+  </div>
+
+  <div class="modal-overlay oculto" id="modal-explorar">
+    <div class="modal modal-explorar">
+      <header class="modal-header">
+        <h2>Ver productos</h2>
+        <button class="modal-close" data-cerrar="modal-explorar" type="button">&times;</button>
+      </header>
+      <div class="modal-body">
+        <input id="explorar-filtro" type="text" autocomplete="off" spellcheck="false" placeholder="Escribí para filtrar dentro de la lista...">
+        <div id="explorar-categorias" class="chips"></div>
+        <div id="explorar-lista" class="explorar-lista"></div>
+      </div>
+      <footer class="modal-footer">
+        <button class="btn btn-flat" id="btn-explorar-suelto" type="button">No está en la lista</button>
+        <button class="btn btn-primary" data-cerrar="modal-explorar" type="button">Cerrar</button>
+      </footer>
+    </div>
+  </div>
+
+  <div class="modal-overlay modal-fijo oculto" id="modal-suelto">
+    <div class="modal modal-sm">
+      <header class="modal-header">
+        <h2 id="suelto-titulo">Producto que no está cargado</h2>
+        <button class="modal-close" data-cerrar="modal-suelto" type="button">&times;</button>
+      </header>
+      <div class="modal-body">
+        <p class="hint" id="suelto-hint">Escribí el nombre y el precio que dice el cartel. Se suma a la venta y queda guardado para que lo revisen después.</p>
+        <label>Nombre
+          <input id="suelto-nombre" type="text" maxlength="80" autocomplete="off">
+        </label>
+        <label>Precio
+          <input id="suelto-precio" type="text" inputmode="decimal" autocomplete="off" placeholder="0">
+        </label>
+      </div>
+      <footer class="modal-footer">
+        <button class="btn btn-flat" data-cerrar="modal-suelto" type="button">Cancelar</button>
+        <button class="btn btn-flat oculto" id="btn-suelto-completo" type="button">Formulario completo</button>
+        <button class="btn btn-primary" id="btn-suelto-guardar" type="button">Agregar a la venta</button>
+      </footer>
+    </div>
+  </div>
+
+  <div class="modal-overlay modal-fijo oculto" id="modal-busquedas">
+    <div class="modal">
+      <header class="modal-header">
+        <h2>Búsquedas sin resultado</h2>
+        <button class="modal-close" data-cerrar="modal-busquedas" type="button">&times;</button>
+      </header>
+      <div class="modal-body">
+        <p class="hint">Lo que se buscó en la venta y no apareció. Cargá el producto y después
+           descartá la búsqueda.</p>
+        <div id="busquedas-lista"></div>
+      </div>
+      <footer class="modal-footer">
+        <button class="btn btn-primary" data-cerrar="modal-busquedas" type="button">Listo</button>
       </footer>
     </div>
   </div>

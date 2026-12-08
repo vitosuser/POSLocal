@@ -97,6 +97,29 @@ function guardarProductoTx (db, datos) {
   return obtenerProducto(db, codigo)
 }
 
+// ---- busquedas sin resultado ----
+function normalizarBusquedaServidor (texto) {
+  return String(texto == null ? '' : texto).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+}
+
+function registrarBusquedaFallida (db, texto) {
+  const t = normalizarBusquedaServidor(texto).slice(0, 80)
+  if (t.length < 2 || /^\d+$/.test(t)) return false // vacias y codigos de barras no sirven
+  db.prepare(`INSERT INTO busquedas_sin_resultado (texto) VALUES (?)
+              ON CONFLICT(texto) DO UPDATE SET veces = veces + 1, ultima = datetime('now','localtime')`).run(t)
+  return true
+}
+
+function listarBusquedasFallidas (db) {
+  return db.prepare('SELECT texto, veces, primera, ultima FROM busquedas_sin_resultado ORDER BY veces DESC, ultima DESC LIMIT 200').all()
+}
+
+function eliminarBusquedaFallida (db, texto) {
+  db.prepare('DELETE FROM busquedas_sin_resultado WHERE texto = ?').run(String(texto || ''))
+  return true
+}
+
 // Renombra una categoria en todos los productos. Si "hasta" ya existe, se fusionan;
 // si queda vacia, los productos quedan sin categoria.
 function renombrarCategoria (db, desde, hasta) {
@@ -813,6 +836,7 @@ function fmtMoneda (cents) {
 
 module.exports = {
   transaccion,
+  registrarBusquedaFallida, listarBusquedasFallidas, eliminarBusquedaFallida,
   listarProductos, obtenerProducto, guardarProducto, eliminarProducto, renombrarCategoria,
   crearVenta, obtenerVenta, listarVentas, anularVenta, totalesDelDia,
   ajustarStock, movimientosStock,
