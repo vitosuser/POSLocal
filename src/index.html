@@ -290,6 +290,23 @@
           </div>
         </header>
         <div class="historial-resumen" id="compras-resumen"></div>
+        <details class="co-stats" id="compras-stats-box" open>
+          <summary>Estadísticas de compras</summary>
+          <div class="rep-grid-3">
+            <div class="panel rep-panel">
+              <h2>Gasto por mes</h2>
+              <div id="compras-por-mes"></div>
+            </div>
+            <div class="panel rep-panel">
+              <h2>Gasto por proveedor</h2>
+              <div id="compras-por-proveedor"></div>
+            </div>
+            <div class="panel rep-panel">
+              <h2>Últimos aumentos de costo</h2>
+              <div id="compras-aumentos"></div>
+            </div>
+          </div>
+        </details>
         <div class="panel">
           <div class="tabla-scroll">
             <table class="tabla" id="tabla-compras">
@@ -510,6 +527,36 @@
               </div>
             </label>
             <div id="facturas-carpeta-estado" class="estado-info"></div>
+          </div>
+
+          <div class="panel config-card">
+            <h2>Lectura de facturas con IA</h2>
+            <p class="hint">Lee las fotos o PDF de las facturas de compra en Reposición usando la API de Claude
+               (Anthropic). Necesita internet y una clave de API con saldo, que se crea en
+               console.anthropic.com. Se cobra por uso: con Haiku es una fracción de centavo de dólar por factura.</p>
+            <label>Clave de API
+              <div style="display:flex;gap:6px;align-items:center">
+                <input id="ia-clave" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-..." style="flex:1">
+                <button type="button" id="btn-ia-guardar-clave" class="btn btn-flat">Guardar clave</button>
+              </div>
+            </label>
+            <label>Modelo
+              <select name="ia_modelo">
+                <option value="claude-haiku-5-5">Claude Haiku 5.5 (económico, recomendado)</option>
+                <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (más preciso)</option>
+                <option value="claude-opus-5-5">Claude Opus 5.5 (el más preciso, más caro)</option>
+              </select>
+            </label>
+            <label>Margen sugerido para productos nuevos (%)
+              <input name="margen_default" type="number" min="0" step="1">
+            </label>
+            <p class="hint">Para sugerir el precio de venta se usa primero el margen que ya tiene el producto;
+               si es nuevo, el promedio de su categoría; si no hay referencia, este margen.</p>
+            <div class="toolbar">
+              <button type="button" id="btn-ia-probar" class="btn">Probar conexión</button>
+              <button type="button" id="btn-ia-borrar" class="btn btn-flat">Quitar clave</button>
+            </div>
+            <div id="ia-estado" class="estado-info"></div>
           </div>
 
           <div class="panel config-card">
@@ -930,35 +977,57 @@
   </div>
 
   <div class="modal-overlay modal-fijo oculto" id="modal-compra">
-    <div class="modal">
+    <div class="modal modal-compra">
       <header class="modal-header">
         <h2 id="compra-modal-titulo">Nueva compra</h2>
         <button class="modal-close" data-cerrar="modal-compra">&times;</button>
       </header>
       <div class="modal-body">
-        <div class="campo-2">
+        <div class="co-ia">
+          <button type="button" id="btn-leer-factura" class="btn btn-primary">📷 Leer factura con IA</button>
+          <div id="co-ia-estado" class="hint">Elegí la foto o el PDF de la factura: los productos se cargan solos y la factura queda guardada con la compra.</div>
+        </div>
+        <div id="co-factura-info" class="estado-info oculto"></div>
+        <div class="campo-4">
           <label>Proveedor
             <select id="co-proveedor"></select>
           </label>
           <label>Fecha
             <input id="co-fecha" type="date">
           </label>
+          <label>N° de factura
+            <input id="co-factura-numero" type="text" maxlength="40" placeholder="0001-00001234">
+          </label>
+          <label>Total de la factura
+            <input id="co-factura-total" type="number" min="0" step="0.01" placeholder="0,00">
+          </label>
         </div>
-        <label class="campo-ancho">Agregar producto
+        <label class="campo-ancho">Agregar producto a mano
           <input id="co-buscador" type="text" autocomplete="off" spellcheck="false" placeholder="Código o nombre del producto...">
         </label>
         <div id="co-sugerencias" class="sugerencias oculto" style="position:static"></div>
+        <div class="co-leyenda">
+          <span class="co-chip ok">OK</span> sin cambios
+          <span class="co-chip cambio">Costo</span> cambió el costo
+          <span class="co-chip sugerido">Verificar</span> coincidencia sugerida
+          <span class="co-chip nuevo">Nuevo</span> no está en el sistema
+        </div>
         <div class="tabla-scroll">
-          <table class="tabla">
-            <thead><tr><th>Producto</th><th class="num">Cant.</th><th class="num">Costo unit.</th><th class="num">Total</th><th></th></tr></thead>
+          <table class="tabla co-tabla">
+            <thead><tr><th>Estado</th><th>Producto</th><th class="num">Cant.</th><th class="num">Costo unit.</th><th class="num">Precio venta</th><th class="num">Total</th><th></th></tr></thead>
             <tbody id="co-items-body"></tbody>
           </table>
         </div>
-        <div class="cobro-total-grande" id="co-total">$ 0,00</div>
+        <datalist id="co-categorias"></datalist>
+        <div class="co-totales">
+          <div class="cobro-total-grande" id="co-total">$ 0,00</div>
+          <div id="co-control-total" class="hint"></div>
+        </div>
+        <label class="check"><input type="checkbox" id="co-aplicar" checked>
+          <span>Sumar al stock y actualizar costos y precios de venta</span></label>
         <label class="campo-ancho">Nota (opcional)
           <input id="co-nota" type="text" maxlength="500" placeholder="Ej: n° remito, observaciones...">
         </label>
-        <p class="hint">La factura se puede adjuntar ahora o más tarde desde el detalle de la compra.</p>
       </div>
       <footer class="modal-footer">
         <button class="btn btn-flat" data-cerrar="modal-compra">Cancelar</button>
@@ -977,7 +1046,7 @@
         <div id="dc-info" class="estado-info"></div>
         <div class="tabla-scroll">
           <table class="tabla">
-            <thead><tr><th>Producto</th><th class="num">Cant.</th><th class="num">Costo unit.</th><th class="num">Total</th></tr></thead>
+            <thead><tr><th>Producto</th><th class="num">Cant.</th><th class="num">Costo unit.</th><th class="num">Var. costo</th><th class="num">Total</th></tr></thead>
             <tbody id="dc-body"></tbody>
           </table>
         </div>

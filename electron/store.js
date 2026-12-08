@@ -74,7 +74,7 @@ function guardarProductoTx (db, datos) {
     db.prepare(`UPDATE productos SET codigo_barras=?, nombre=?, categoria=?, marca=?, precio=?, costo=?, stock=?, stock_minimo=?, activo=?, por_peso=?, controla_stock=?, actualizado_en=? WHERE codigo_barras=?`)
       .run(codigo, nombre, categoria, marca, precio, costo, stock, stockMinimo, activo, porPeso, controlaStock, isoLocal(), original)
     // mantener vinculado el historial (ventas, movimientos, compras) al nuevo codigo
-    for (const tabla of ['ventas_items', 'stock_movimientos', 'compras_items']) {
+    for (const tabla of ['ventas_items', 'stock_movimientos', 'compras_items', 'proveedor_productos']) {
       db.prepare(`UPDATE ${tabla} SET codigo_barras = ? WHERE codigo_barras = ?`).run(codigo, original)
     }
   } else if (existente) {
@@ -524,7 +524,7 @@ function eliminarProveedor (db, id) {
 }
 
 // ---------------- Compras / Reposicion ----------------
-// Solo registro: no toca stock ni el costo del catalogo.
+// Por defecto solo registra; con aplicar_stock suma stock y actualiza costos/precios.
 
 function listarCompras (db, { desde, hasta, proveedor_id, soloSinFactura = false } = {}) {
   const conds = []
@@ -573,6 +573,11 @@ function fechaCompraValida (v, defecto) {
   return defecto
 }
 
+// Guarda una compra. Con aplicar_stock = true ademas:
+//  - suma la cantidad al stock (movimiento tipo 'compra'),
+//  - actualiza el costo del producto y, si viene precio_nuevo, el precio de venta,
+//  - crea los productos nuevos (item.nuevo) y recuerda el vinculo con el proveedor (item.vinculo).
+// Al editar una compra que ya habia sumado stock, primero se revierte lo anterior.
 function guardarCompra (db, datos) {
   const items = Array.isArray(datos.items) ? datos.items : []
   if (!items.length) throw new Error('La compra no tiene productos')
@@ -580,8 +585,46 @@ function guardarCompra (db, datos) {
   if (!(proveedorId > 0)) throw new Error('Seleccioná un proveedor')
   const proveedor = obtenerProveedor(db, proveedorId)
   if (!proveedor) throw new Error('Proveedor no encontrado')
+  const aplicar = datos.aplicar_stock === true || datos.aplicar_stock === 1 || datos.aplicar_stock === '1'
 
   return transaccion(db, () => {
+    const id = datos.id === undefined || datos.id === null || datos.id === '' ? null : Number(datos.id)
+    let existente = null
+    const anterioresPrevios = new Map() // al editar, el costo "anterior" sigue siendo el de antes de la compra
+    if (id !== null) {
+      existente = db.prepare('SELECT * FROM compras WHERE id = ?').get(id)
+      if (!existente) throw new Error('Compra no encontrada')
+      for (const it of db.prepare('SELECT codigo_barras, costo_anterior FROM compras_items WHERE compra_id = ?').all(id)) {
+        anterioresPrevios.set(it.codigo_barras, Number(it.costo_anterior) || 0)
+      }
+      if (Number(existente.stock_aplicado) === 1) revertirStockCompra(db, existente, 'Edición de compra')
+    }
+
+    // productos nuevos: se crean primero (sin stock; la compra se lo suma)
+    const codigosNuevos = new Set()
+    for (const it of items) {
+      if (!it || !it.nuevo) continue
+      const nombre = String(it.nuevo.nombre || '').trim()
+      if (!nombre) throw new Error('Falta el nombre de un producto nuevo')
+      let codigo = String(it.codigo || '').trim()
+      if (!codigo) codigo = generarCodigoInterno(db)
+      if (codigosNuevos.has(codigo) || obtenerProducto(db, codigo)) {
+        throw new Error(`Ya existe un producto con el código ${codigo} ("${nombre}"). Vinculá el renglón a ese producto.`)
+      }
+      codigosNuevos.add(codigo)
+      guardarProductoTx(db, {
+        codigo_barras: codigo,
+        nombre,
+        categoria: it.nuevo.categoria,
+        marca: it.nuevo.marca,
+        precio: it.nuevo.precio,
+        costo: it.costo_unitario,
+        stock: 0,
+        stock_minimo: it.nuevo.stock_minimo
+      })
+      it.codigo = codigo
+    }
+
     const filas = []
     let total = 0
     for (const it of items) {
@@ -592,41 +635,244 @@ function guardarCompra (db, datos) {
         throw new Error(`Cantidad inválida para "${p.nombre}"`)
       }
       const costo = centsValido(it.costo_unitario, `costo de "${p.nombre}"`, 0)
+      const precioNuevo = it.precio_nuevo === undefined || it.precio_nuevo === null || it.precio_nuevo === ''
+        ? null
+        : centsValido(it.precio_nuevo, `precio de "${p.nombre}"`)
       const totalLinea = Math.round(costo * cantidad)
       total += totalLinea
-      filas.push({ codigo: p.codigo_barras, nombre: p.nombre, cantidad, costo, totalLinea })
+      const costoAnterior = it.nuevo
+        ? 0
+        : (anterioresPrevios.has(p.codigo_barras) ? anterioresPrevios.get(p.codigo_barras) : Number(p.costo) || 0)
+      filas.push({ p, cantidad, costo, costoAnterior, precioNuevo, totalLinea, vinculo: it.vinculo })
     }
 
     const fecha = fechaCompraValida(datos.fecha, isoLocal())
     const nota = String(datos.nota || '').trim().slice(0, 500)
-    const id = datos.id === undefined || datos.id === null || datos.id === '' ? null : Number(datos.id)
+    const facturaNumero = String(datos.factura_numero || '').trim().slice(0, 40)
+    const facturaTotal = centsValido(datos.factura_total, 'total de la factura', 0)
 
-    const insItem = db.prepare(`INSERT INTO compras_items (compra_id, codigo_barras, nombre, cantidad, costo_unitario, total_linea)
-                                VALUES (?,?,?,?,?,?)`)
     let compraId
-    if (id !== null) {
-      const existente = db.prepare('SELECT * FROM compras WHERE id = ?').get(id)
-      if (!existente) throw new Error('Compra no encontrada')
-      db.prepare(`UPDATE compras SET proveedor_id=?, fecha=?, total=?, nota=?, actualizado_en=? WHERE id=?`)
-        .run(proveedorId, fecha, total, nota, isoLocal(), id)
-      db.prepare('DELETE FROM compras_items WHERE compra_id = ?').run(id)
-      compraId = id
+    if (existente) {
+      db.prepare(`UPDATE compras SET proveedor_id=?, fecha=?, total=?, nota=?, factura_numero=?, factura_total=?, stock_aplicado=?, actualizado_en=? WHERE id=?`)
+        .run(proveedorId, fecha, total, nota, facturaNumero, facturaTotal, aplicar ? 1 : 0, isoLocal(), existente.id)
+      db.prepare('DELETE FROM compras_items WHERE compra_id = ?').run(existente.id)
+      compraId = existente.id
     } else {
-      const info = db.prepare(`INSERT INTO compras (proveedor_id, fecha, total, nota) VALUES (?,?,?,?)`)
-        .run(proveedorId, fecha, total, nota)
+      const info = db.prepare(`INSERT INTO compras (proveedor_id, fecha, total, nota, factura_numero, factura_total, stock_aplicado) VALUES (?,?,?,?,?,?,?)`)
+        .run(proveedorId, fecha, total, nota, facturaNumero, facturaTotal, aplicar ? 1 : 0)
       compraId = Number(info.lastInsertRowid)
     }
+
+    const insItem = db.prepare(`INSERT INTO compras_items (compra_id, codigo_barras, nombre, cantidad, costo_unitario, total_linea, costo_anterior)
+                                VALUES (?,?,?,?,?,?,?)`)
+    const updStock = db.prepare('UPDATE productos SET stock = ?, actualizado_en = ? WHERE codigo_barras = ?')
+    const updCosto = db.prepare('UPDATE productos SET costo = ?, actualizado_en = ? WHERE codigo_barras = ?')
+    const updPrecio = db.prepare('UPDATE productos SET precio = ?, actualizado_en = ? WHERE codigo_barras = ?')
+    const mov = db.prepare(`INSERT INTO stock_movimientos (codigo_barras, tipo, cantidad, stock_resultante, nota, fecha)
+                            VALUES (?,?,?,?,?,?)`)
     for (const f of filas) {
-      insItem.run(compraId, f.codigo, f.nombre, f.cantidad, f.costo, f.totalLinea)
+      insItem.run(compraId, f.p.codigo_barras, f.p.nombre, f.cantidad, f.costo, f.totalLinea, f.costoAnterior)
+      if (f.vinculo) guardarVinculoTx(db, proveedorId, f.vinculo, f.p.codigo_barras)
+      if (!aplicar) continue
+      if (Number(f.p.controla_stock) !== 0) {
+        const actual = Number(obtenerProducto(db, f.p.codigo_barras).stock)
+        const nuevo = Number((actual + f.cantidad).toFixed(3))
+        updStock.run(nuevo, isoLocal(), f.p.codigo_barras)
+        mov.run(f.p.codigo_barras, 'compra', f.cantidad, nuevo, `Compra N° ${compraId}`, isoLocal())
+      }
+      if (f.costo > 0) updCosto.run(f.costo, isoLocal(), f.p.codigo_barras)
+      if (f.precioNuevo !== null && f.precioNuevo > 0) updPrecio.run(f.precioNuevo, isoLocal(), f.p.codigo_barras)
     }
     return obtenerCompra(db, compraId)
   })
+}
+
+// Descuenta del stock lo que una compra habia sumado (al editarla o eliminarla).
+// Si mientras tanto se vendio, el stock no baja de cero.
+function revertirStockCompra (db, compra, motivo) {
+  const items = db.prepare('SELECT * FROM compras_items WHERE compra_id = ?').all(compra.id)
+  const mov = db.prepare(`INSERT INTO stock_movimientos (codigo_barras, tipo, cantidad, stock_resultante, nota, fecha)
+                          VALUES (?,?,?,?,?,?)`)
+  for (const it of items) {
+    const p = obtenerProducto(db, it.codigo_barras)
+    if (!p || Number(p.controla_stock) === 0) continue
+    const nuevo = Math.max(0, Number((Number(p.stock) - Number(it.cantidad)).toFixed(3)))
+    const delta = Number((nuevo - Number(p.stock)).toFixed(3))
+    if (delta === 0) continue
+    db.prepare('UPDATE productos SET stock = ?, actualizado_en = ? WHERE codigo_barras = ?').run(nuevo, isoLocal(), p.codigo_barras)
+    mov.run(p.codigo_barras, 'ajuste', delta, nuevo, `${motivo} N° ${compra.id}`, isoLocal())
+  }
+}
+
+// Codigo para productos sin codigo de barras: INT00001, INT00002...
+function generarCodigoInterno (db) {
+  const filas = db.prepare(`SELECT codigo_barras FROM productos WHERE codigo_barras LIKE 'INT%'`).all()
+  let max = 0
+  for (const f of filas) {
+    const n = Number(String(f.codigo_barras).slice(3))
+    if (Number.isInteger(n) && n > max) max = n
+  }
+  return `INT${String(max + 1).padStart(5, '0')}`
+}
+
+// ---- vinculos proveedor-producto (lo que la factura llama X es nuestro producto Y) ----
+
+function normalizarDescripcion (s) {
+  return String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 120)
+}
+
+function claveVinculo (codigoProveedor, descripcion) {
+  const cod = normalizarDescripcion(codigoProveedor).replace(/ /g, '')
+  if (cod) return `c:${cod}`
+  const desc = normalizarDescripcion(descripcion)
+  return desc ? `d:${desc}` : ''
+}
+
+function guardarVinculoTx (db, proveedorId, vinculo, codigoBarras) {
+  const clave = String(vinculo.clave || '').trim()
+  if (!clave) return
+  const factor = Number(vinculo.unidades_por_bulto)
+  db.prepare(`INSERT INTO proveedor_productos (proveedor_id, clave, descripcion, codigo_barras, unidades_por_bulto, actualizado_en)
+              VALUES (?,?,?,?,?,?)
+              ON CONFLICT(proveedor_id, clave) DO UPDATE SET descripcion = excluded.descripcion,
+                codigo_barras = excluded.codigo_barras, unidades_por_bulto = excluded.unidades_por_bulto,
+                actualizado_en = excluded.actualizado_en`)
+    .run(proveedorId, clave, String(vinculo.descripcion || '').slice(0, 200), codigoBarras,
+      factor >= 1 && Number.isFinite(factor) ? factor : 1, isoLocal())
+}
+
+// Precio de venta sugerido: al peso mas cercano y despues hacia arriba
+// ($10 si supera $1000, si no $1)
+function redondearPrecio (cents) {
+  const paso = cents >= 100000 ? 1000 : 100
+  const pesos = Math.round(Number(cents) / 100) * 100
+  return Math.max(paso, Math.ceil(pesos / paso) * paso)
+}
+
+// Relacion precio/costo para sugerir precio: la del producto, la promedio de
+// su categoria, o el margen por defecto de Configuracion.
+function factorMargen (db, producto, categoria) {
+  if (producto && Number(producto.costo) > 0 && Number(producto.precio) > 0) {
+    return Number(producto.precio) / Number(producto.costo)
+  }
+  const cat = String(categoria || (producto && producto.categoria) || '').trim()
+  if (cat) {
+    const r = db.prepare(`SELECT AVG(CAST(precio AS REAL) / costo) AS f FROM productos
+                          WHERE categoria = ? AND costo > 0 AND precio > 0 AND activo = 1`).get(cat)
+    if (r && Number(r.f) > 1) return Number(r.f)
+  }
+  const m = Number(obtenerSettings(db).margen_default)
+  return 1 + (Number.isFinite(m) && m >= 0 ? m : 40) / 100
+}
+
+// Cruza los renglones leidos de la factura con el catalogo:
+//  vinculado  = ya se habia confirmado para este proveedor
+//  sugerido   = la IA o el codigo de barras impreso lo asocian a un producto (verificar)
+//  nuevo      = no existe en el sistema: se precargan nombre, marca, categoria y precio
+function prepararLectura (db, proveedorId, lectura) {
+  const vinc = db.prepare('SELECT * FROM proveedor_productos WHERE proveedor_id = ? AND clave = ?')
+  const filas = []
+  for (const r of (lectura && lectura.renglones) || []) {
+    const clave = claveVinculo(r.codigo_proveedor, r.descripcion)
+    let estado = 'nuevo'
+    let producto = null
+    let factor = Number(r.unidades_por_bulto) >= 1 ? Number(r.unidades_por_bulto) : 1
+    const v = clave && proveedorId ? vinc.get(Number(proveedorId), clave) : null
+    if (v) {
+      producto = obtenerProducto(db, v.codigo_barras) || null
+      if (producto) { estado = 'vinculado'; factor = Number(v.unidades_por_bulto) || 1 }
+    }
+    if (!producto && r.codigo_barras) {
+      producto = obtenerProducto(db, r.codigo_barras) || null
+      if (producto) estado = 'sugerido'
+    }
+    if (!producto && r.coincide_con) {
+      producto = obtenerProducto(db, r.coincide_con) || null
+      if (producto) estado = 'sugerido'
+    }
+    const categoria = producto ? producto.categoria : String(r.categoria_sugerida || '').trim()
+    const margen = factorMargen(db, producto, categoria)
+    const costoUnit = Math.round(Number(r.costo_bulto || 0) / factor)
+    filas.push({
+      estado,
+      clave,
+      descripcion: String(r.descripcion || ''),
+      codigo_proveedor: String(r.codigo_proveedor || ''),
+      cantidad_factura: Number(r.cantidad) || 0,
+      costo_bulto: Number(r.costo_bulto) || 0,
+      unidades_por_bulto: factor,
+      costo_unitario: costoUnit,
+      margen,
+      precio_sugerido: costoUnit > 0 ? redondearPrecio(costoUnit * margen) : 0,
+      producto,
+      nuevo: producto ? null : {
+        codigo_barras: String(r.codigo_barras || '').trim(),
+        nombre: String(r.nombre_sugerido || r.descripcion || '').trim(),
+        marca: String(r.marca_sugerida || '').trim(),
+        categoria
+      }
+    })
+  }
+  return filas
+}
+
+// Datos que se mandan a la IA para que asocie renglones con productos existentes
+function catalogoParaLectura (db) {
+  const productos = db.prepare(`SELECT codigo_barras, nombre, marca FROM productos WHERE activo = 1 ORDER BY actualizado_en DESC LIMIT 3000`).all()
+  const categorias = db.prepare(`SELECT DISTINCT categoria FROM productos WHERE categoria <> '' ORDER BY categoria COLLATE NOCASE`).all().map(r => r.categoria)
+  return { productos, categorias }
+}
+
+// ---- estadisticas de compras en dinero ----
+function estadisticasCompras (db, { desde, hasta, proveedor_id } = {}) {
+  const conds = []
+  const params = []
+  if (desde) { conds.push(`c.fecha >= date(?)`); params.push(desde) }
+  if (hasta) { conds.push(`c.fecha < date(?, '+1 day')`); params.push(hasta) }
+  if (proveedor_id !== undefined && proveedor_id !== null && proveedor_id !== '') {
+    conds.push(`c.proveedor_id = ?`); params.push(Number(proveedor_id))
+  }
+  const where = conds.length ? `WHERE ${conds.join(' AND ')}` : ''
+
+  const tot = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(c.total), 0) AS t FROM compras c ${where}`).get(...params)
+  const porProveedor = db.prepare(
+    `SELECT COALESCE(p.nombre, '(sin proveedor)') AS nombre, COUNT(*) AS compras, COALESCE(SUM(c.total), 0) AS total
+     FROM compras c LEFT JOIN proveedores p ON p.id = c.proveedor_id ${where}
+     GROUP BY c.proveedor_id ORDER BY total DESC`).all(...params)
+  const porMes = db.prepare(
+    `SELECT substr(c.fecha, 1, 7) AS mes, COUNT(*) AS compras, COALESCE(SUM(c.total), 0) AS total
+     FROM compras c ${where} GROUP BY mes ORDER BY mes DESC LIMIT 12`).all(...params).reverse()
+  // ultimos aumentos de costo por producto (comparando con el costo que tenia antes de la compra)
+  const aumentos = db.prepare(
+    `SELECT i.codigo_barras, i.nombre, i.costo_anterior AS antes, i.costo_unitario AS ahora, c.fecha
+     FROM compras_items i JOIN compras c ON c.id = i.compra_id
+     ${where ? where + ' AND' : 'WHERE'} i.costo_anterior > 0 AND i.costo_unitario > i.costo_anterior
+     ORDER BY c.fecha DESC, i.id DESC`).all(...params)
+  const vistos = new Set()
+  const subas = []
+  for (const a of aumentos) {
+    if (vistos.has(a.codigo_barras)) continue
+    vistos.add(a.codigo_barras)
+    subas.push({ ...a, pct: Math.round(((a.ahora - a.antes) / a.antes) * 1000) / 10 })
+  }
+  subas.sort((a, b) => b.pct - a.pct)
+
+  return {
+    compras: Number(tot.n),
+    total: Number(tot.t),
+    promedio: Number(tot.n) ? Math.round(Number(tot.t) / Number(tot.n)) : 0,
+    porProveedor: porProveedor.map(r => ({ nombre: r.nombre, compras: Number(r.compras), total: Number(r.total) })),
+    porMes: porMes.map(r => ({ mes: r.mes, compras: Number(r.compras), total: Number(r.total) })),
+    aumentos: subas.slice(0, 10)
+  }
 }
 
 function eliminarCompra (db, id) {
   const compra = db.prepare('SELECT * FROM compras WHERE id = ?').get(Number(id))
   if (!compra) throw new Error('Compra no encontrada')
   transaccion(db, () => {
+    if (Number(compra.stock_aplicado) === 1) revertirStockCompra(db, compra, 'Compra eliminada')
     db.prepare('DELETE FROM compras_items WHERE compra_id = ?').run(compra.id)
     db.prepare('DELETE FROM compras WHERE id = ?').run(compra.id)
   })
@@ -843,6 +1089,7 @@ module.exports = {
   listarDeudores, obtenerDeudor, guardarDeudor, eliminarDeudor, registrarPagoDeudor, ajustarDeudaDeudor,
   listarProveedores, obtenerProveedor, guardarProveedor, eliminarProveedor,
   listarCompras, obtenerCompra, guardarCompra, eliminarCompra,
+  prepararLectura, catalogoParaLectura, estadisticasCompras, claveVinculo, redondearPrecio, generarCodigoInterno,
   obtenerSettings, guardarSettings,
   generarReporte
 }

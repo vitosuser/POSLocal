@@ -443,3 +443,51 @@ small { color: var(--muted); font-weight: 500; font-size: 11px; margin-left: 2px
 .sin-resultado .sug-item { padding: 8px 4px; }
 .busqueda-fila { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .busqueda-fila .texto { flex: 1; font-weight: 600; }
+
+/* ============ reposicion: lectura de facturas con IA ============ */
+.muted { color: var(--muted); }
+.modal-compra { width: 1120px; max-width: 97vw; }
+.campo-4 { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 10px; }
+.co-ia { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px dashed var(--primary); border-radius: var(--radius); background: var(--primary-light); }
+.co-ia .btn { white-space: nowrap; }
+.co-leyenda { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px; color: var(--muted); }
+.co-chip { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 20px; white-space: nowrap; margin: 1px 2px 1px 0; }
+.co-chip.ok { background: var(--primary-light); color: var(--primary-dark); }
+.co-chip.cambio { background: #fdf3d7; color: var(--warning); }
+.co-chip.sugerido { background: #e4eefc; color: #2f5d9e; }
+.co-chip.nuevo { background: #fde8e8; color: var(--danger-dark); }
+.co-tabla td { vertical-align: top; }
+.co-tabla tr.fila-ok td:first-child { box-shadow: inset 4px 0 0 var(--primary); }
+.co-tabla tr.fila-cambio td:first-child { box-shadow: inset 4px 0 0 var(--warning); }
+.co-tabla tr.fila-sugerido td:first-child { box-shadow: inset 4px 0 0 #2f5d9e; }
+.co-tabla tr.fila-nuevo { background: #fff8f8; }
+.co-tabla tr.fila-nuevo td:first-child { box-shadow: inset 4px 0 0 var(--danger); }
+.co-estado { width: 110px; }
+.co-producto { min-width: 300px; }
+.co-producto .btn-small { margin-top: 4px; }
+.co-desc { font-size: 11.5px; margin-top: 3px; }
+.co-antes { font-size: 11px; margin-top: 2px; }
+.co-nuevo { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.co-nuevo input { padding: 5px 8px; font-size: 13px; }
+.co-nuevo .co-nuevo-nombre { grid-column: 1 / -1; font-weight: 600; }
+.co-aviso-codigo:not(:empty) { margin-top: 5px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.co-bulto { display: flex; align-items: center; justify-content: flex-end; gap: 3px; margin-top: 4px; font-size: 11.5px; }
+.co-bulto input { width: 52px; padding: 3px 5px; font-size: 12px; }
+.co-vincular { margin-top: 6px; }
+.co-vincular input { width: 100%; padding: 5px 8px; }
+.co-vincular-res { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; margin-top: 4px; overflow: hidden; }
+.co-vincular-res:empty { display: none; }
+.co-vincular-res .sug-item { border: 0; background: #fff; text-align: left; font: inherit; padding: 7px 10px; }
+.co-totales { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.co-totales .cobro-total-grande { font-size: 30px; }
+.co-stats { margin-bottom: 14px; }
+.co-stats > summary { cursor: pointer; font-weight: 700; color: var(--muted); margin-bottom: 10px; font-size: 13px; }
+.co-stats .rep-grid-3 { margin-bottom: 0; }
+.co-etq { width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tabla-compacta td { padding: 6px 4px; font-size: 12.5px; }
+@media (max-width: 1100px) { .campo-4 { grid-template-columns: 1fr 1fr; } }
+.modal-compra .tabla-scroll { flex-shrink: 0; overflow: visible; }
+.modal-body .check { flex-direction: row; align-items: center; gap: 8px; font-weight: 600; }
+.co-tabla td.num { white-space: nowrap; }
+.co-bulto { white-space: nowrap; }
+.co-nuevo [data-campo="codigo"] { grid-column: 1 / -1; }

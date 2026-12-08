@@ -23,6 +23,19 @@ const PRODUCTOS = [
   { codigo_barras: '2000001', nombre: 'Alimento a granel', categoria: 'Granel', precio: 180000, costo: 120000, stock: 25, stock_minimo: 2, activo: 1, por_peso: 1, controla_stock: 0 }
 ]
 
+// lo que devuelve compras.leerFactura: un renglon sin cambios, uno con aumento y uno nuevo
+const LECTURA = {
+  token: 'tok-1',
+  archivo_nombre: 'factura.jpg',
+  cabecera: { proveedor: 'Distribuidora Sur SA', numero: '0003-00001234', fecha: '2026-12-01', tipo: 'B', total: 93000, precios_incluyen_iva: true, observaciones: '', modelo: 'claude-haiku-5-5' },
+  renglones: [],
+  filas: [
+    { estado: 'vinculado', clave: 'c:d1', descripcion: 'DETERG 1L', cantidad_factura: 2, costo_bulto: 1500, unidades_por_bulto: 1, costo_unitario: 1500, margen: 1.6, precio_sugerido: 2400, producto: PRODUCTOS[1], nuevo: null },
+    { estado: 'sugerido', clave: 'c:c3', descripcion: 'CROQ PERRO 3K', cantidad_factura: 1, costo_bulto: 66000, unidades_por_bulto: 6, costo_unitario: 11000, margen: 1.5, precio_sugerido: 16500, producto: PRODUCTOS[0], nuevo: null },
+    { estado: 'nuevo', clave: 'c:z9', descripcion: 'GALL OREO 118G', cantidad_factura: 12, costo_bulto: 2000, unidades_por_bulto: 1, costo_unitario: 2000, margen: 1.4, precio_sugerido: 2800, producto: null, nuevo: { codigo_barras: '', nombre: 'Galletitas Oreo 118 g', marca: 'Oreo', categoria: 'Golosinas' } }
+  ]
+}
+
 const DIAS_SEMANA = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
 
 function armarReporte () {
@@ -104,7 +117,24 @@ function crearApi () {
       guardar: async (c) => ({ ok: true, datos: { id: 1, ...c } }),
       eliminar: async () => ({ ok: true, datos: { ok: true } }),
       adjuntarFactura: async () => ({ ok: true, datos: { cancelado: true } }),
-      verFactura: async () => ({ ok: true, datos: { ok: true } })
+      verFactura: async () => ({ ok: true, datos: { ok: true } }),
+      estadisticas: async () => ({
+        ok: true,
+        datos: {
+          compras: 2, total: 50000, promedio: 25000,
+          porProveedor: [{ nombre: 'Distribuidora Sur', compras: 2, total: 50000 }],
+          porMes: [{ mes: '2026-11', compras: 2, total: 50000 }],
+          aumentos: [{ codigo_barras: '7790001', nombre: 'Croquetas Perro 3kg', antes: 10000, ahora: 11000, pct: 10, fecha: '2026-11-05 12:00:00' }]
+        }
+      }),
+      leerFactura: async () => { contadores.leerFactura = (contadores.leerFactura || 0) + 1; return { ok: true, datos: LECTURA } },
+      recruzar: async () => ({ ok: true, datos: LECTURA.filas })
+    },
+    ia: {
+      estado: async () => ({ ok: true, datos: { configurada: true, modelo: 'claude-haiku-5-5', modelos: {} } }),
+      guardarClave: async () => ({ ok: true, datos: { configurada: true } }),
+      borrarClave: async () => ({ ok: true, datos: { configurada: false } }),
+      probar: async () => ({ ok: true, datos: { ok: true, modelo: 'Claude Haiku 5.5' } })
     },
     dialog: {
       openFolder: async () => ({ ok: true, datos: { path: '/tmp/elegida' } }),
@@ -476,6 +506,99 @@ test('la seccion reposicion existe y renderiza', async () => {
     assert.ok(document.querySelector('#modal-compra'), 'falta modal de compra')
     assert.ok(document.querySelector('#modal-detalle-compra'), 'falta modal de detalle')
     assert.ok(document.querySelector('#btn-ver-factura'), 'falta boton ver factura')
+  } finally { dom.window.close() }
+})
+
+test('reposicion muestra estadisticas de compras', async () => {
+  const { dom, document, kw } = await cargarApp()
+  try {
+    document.querySelector('.nav-item[data-seccion="reposicion"]').dispatchEvent(new kw.MouseEvent('click', { bubbles: true }))
+    await new Promise(r => setTimeout(r, 100))
+    assert.match(document.querySelector('#compras-por-proveedor').textContent, /Distribuidora Sur/)
+    assert.equal(document.querySelectorAll('#compras-por-mes .rep-col').length, 1)
+    assert.match(document.querySelector('#compras-aumentos').textContent, /▲ 10%/)
+  } finally { dom.window.close() }
+})
+
+test('leer factura con IA arma la revision por colores y guarda stock, precios y productos nuevos', async () => {
+  const { dom, document, kw, api, errors } = await cargarApp()
+  try {
+    kw.eval('App').settings.ia_api_key_configurada = '1'
+    api.proveedores.listar = async () => ({ ok: true, datos: [{ id: 7, nombre: 'Distribuidora Sur' }] })
+    await kw.abrirModalCompra()
+    document.querySelector('#btn-leer-factura').click()
+    await new Promise(r => setTimeout(r, 80))
+
+    const filas = [...document.querySelectorAll('#co-items-body tr')]
+    assert.equal(filas.length, 3)
+    assert.deepEqual(filas.map(f => f.className), ['fila-ok', 'fila-sugerido', 'fila-nuevo'])
+    assert.match(filas[1].textContent, /Costo ▲ 10%/, 'marca el aumento de costo')
+    assert.equal(filas[1].querySelector('[data-campo="cantidad"]').value, '6', '1 bulto x 6 unidades')
+    assert.equal(filas[1].querySelector('[data-campo="precio"]').value, '165', 'sugiere precio manteniendo el margen')
+    assert.equal(filas[2].querySelector('[data-campo="nombre"]').value, 'Galletitas Oreo 118 g')
+    assert.equal(document.querySelector('#co-factura-numero').value, '0003-00001234')
+    assert.equal(document.querySelector('#co-fecha').value, '2026-12-01')
+    assert.match(document.querySelector('#co-control-total').textContent, /Coincide/)
+
+    // cambiar las unidades por bulto recalcula cantidad y costo
+    const factor = filas[1].querySelector('[data-campo="factor"]')
+    factor.value = '3'
+    factor.dispatchEvent(new kw.Event('change'))
+    const fila2 = document.querySelectorAll('#co-items-body tr')[1]
+    assert.equal(fila2.querySelector('[data-campo="cantidad"]').value, '3')
+    assert.equal(fila2.querySelector('[data-campo="costo"]').value, '220')
+    factor.value = '6'
+    fila2.querySelector('[data-campo="factor"]').value = '6'
+    fila2.querySelector('[data-campo="factor"]').dispatchEvent(new kw.Event('change'))
+
+    // el SKU del producto nuevo lo pone el usuario
+    const sku = document.querySelectorAll('#co-items-body tr')[2].querySelector('[data-campo="codigo"]')
+    sku.value = '7791234567890'
+    sku.dispatchEvent(new kw.Event('input'))
+
+    let enviado = null
+    api.compras.guardar = async (c) => { enviado = JSON.parse(JSON.stringify(c)); return { ok: true, datos: { id: 9 } } }
+    document.querySelector('#btn-guardar-compra').click()
+    await new Promise(r => setTimeout(r, 50))
+    assert.ok(enviado, 'se guardo la compra')
+    assert.equal(enviado.aplicar_stock, true)
+    assert.equal(enviado.factura_token, 'tok-1')
+    assert.equal(enviado.factura_total, 93000)
+    assert.equal(enviado.proveedor_id, 7)
+    const [det, croq, oreo] = enviado.items
+    assert.deepEqual(det, { cantidad: 2, costo_unitario: 1500, codigo: '7790002', vinculo: { clave: 'c:d1', descripcion: 'DETERG 1L', unidades_por_bulto: 1 } })
+    assert.equal(croq.precio_nuevo, 16500)
+    assert.equal(croq.cantidad, 6)
+    assert.equal(oreo.codigo, '7791234567890')
+    assert.deepEqual(oreo.nuevo, { nombre: 'Galletitas Oreo 118 g', marca: 'Oreo', categoria: 'Golosinas', precio: 2800 })
+    assert.deepEqual(errors, [])
+  } finally { dom.window.close() }
+})
+
+test('leer factura sin clave de API ofrece ir a configuracion', async () => {
+  const { dom, document, kw, api } = await cargarApp()
+  try {
+    kw.eval('App').settings.ia_api_key_configurada = '0'
+    await kw.abrirModalCompra()
+    document.querySelector('#btn-leer-factura').click()
+    await new Promise(r => setTimeout(r, 30))
+    assert.ok(!document.querySelector('#modal-confirmar').classList.contains('oculto'), 'pregunta antes de seguir')
+    assert.equal(api.__contadores.leerFactura || 0, 0, 'no llama a la API sin clave')
+  } finally { dom.window.close() }
+})
+
+test('configuracion: guardar la clave de API no la deja escrita en pantalla', async () => {
+  const { dom, document, api } = await cargarApp()
+  try {
+    let recibida = null
+    api.ia.guardarClave = async (c) => { recibida = c; return { ok: true, datos: { configurada: true } } }
+    const campo = document.querySelector('#ia-clave')
+    campo.value = 'sk-ant-prueba'
+    document.querySelector('#btn-ia-guardar-clave').click()
+    await new Promise(r => setTimeout(r, 30))
+    assert.equal(recibida, 'sk-ant-prueba')
+    assert.equal(campo.value, '')
+    assert.match(document.querySelector('#ia-estado').textContent, /Clave de API cargada/)
   } finally { dom.window.close() }
 })
 

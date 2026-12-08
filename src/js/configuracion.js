@@ -6,7 +6,8 @@ const CONFIG_CAMPOS = [
   'imp_papel', 'imp_tipo_conexion', 'imp_ip', 'imp_puerto_red', 'imp_serie_puerto',
   'imp_serie_baudrate', 'imp_ancho',
   'backup_activado', 'backup_carpeta', 'backup_frecuencia', 'backup_hora',
-  'facturas_carpeta'
+  'facturas_carpeta',
+  'ia_modelo', 'margen_default'
 ]
 
 function initConfiguracion () {
@@ -20,6 +21,12 @@ function initConfiguracion () {
   $('#btn-copiar-db-ruta').addEventListener('click', copiarRutaDb)
   const btnAtajosReset = $('#btn-atajos-reset')
   if (btnAtajosReset) btnAtajosReset.addEventListener('click', restablecerAtajos)
+  const btnIaClave = $('#btn-ia-guardar-clave')
+  if (btnIaClave) btnIaClave.addEventListener('click', guardarClaveIa)
+  const btnIaProbar = $('#btn-ia-probar')
+  if (btnIaProbar) btnIaProbar.addEventListener('click', probarIa)
+  const btnIaBorrar = $('#btn-ia-borrar')
+  if (btnIaBorrar) btnIaBorrar.addEventListener('click', borrarClaveIa)
 
   const conexion = $('[name="imp_tipo_conexion"]')
   const actualizarCamposConexion = () => {
@@ -125,6 +132,51 @@ function cargarConfigForm () {
   }
   $('[name="imp_tipo_conexion"]').dispatchEvent(new Event('change'))
   actualizarMarca()
+  pintarEstadoIa()
+}
+
+// ---- lectura de facturas con IA ----
+function pintarEstadoIa (extra) {
+  const box = $('#ia-estado')
+  if (!box) return
+  const ok = (App.settings || {}).ia_api_key_configurada === '1'
+  box.innerHTML = (ok
+    ? '<span class="estado-chip completada">✓ Clave de API cargada</span> (guardada cifrada en esta PC)'
+    : '<span class="badge ambar">Sin clave</span> Pegá la clave de API y tocá Guardar clave.') +
+    (extra ? `<br>${extra}` : '')
+}
+
+async function guardarClaveIa () {
+  const campo = $('#ia-clave')
+  const clave = String((campo || {}).value || '').trim()
+  if (!clave) { toast('Pegá la clave de API', 'error'); if (campo) campo.focus(); return false }
+  const r = await window.api.ia.guardarClave(clave)
+  if (!r.ok) { toast(r.error, 'error'); return false }
+  campo.value = ''
+  App.settings = { ...App.settings, ia_api_key_configurada: '1' }
+  pintarEstadoIa()
+  toast('Clave de API guardada ✓')
+  return true
+}
+
+async function probarIa () {
+  if (String(($('#ia-clave') || {}).value || '').trim() && !await guardarClaveIa()) return
+  try { await guardarConfig() } catch (_) { return }
+  pintarEstadoIa('⏳ Probando conexión…')
+  const r = await window.api.ia.probar()
+  if (!r.ok) { pintarEstadoIa(`<span class="badge rojo">Error</span> ${esc(r.error)}`); toast(r.error, 'error'); return }
+  pintarEstadoIa(`<span class="estado-chip completada">✓ Conexión OK</span> con ${esc(r.datos.modelo)}`)
+  toast('Conexión con la API OK ✓')
+}
+
+async function borrarClaveIa () {
+  if ((App.settings || {}).ia_api_key_configurada !== '1') return toast('No hay clave cargada', 'error')
+  if (!await confirmar('¿Quitar la clave de API de esta PC? La lectura de facturas deja de funcionar hasta que cargues otra.', { peligro: true })) return
+  const r = await window.api.ia.borrarClave()
+  if (!r.ok) { toast(r.error, 'error'); return }
+  App.settings = { ...App.settings, ia_api_key_configurada: '0' }
+  pintarEstadoIa()
+  toast('Clave de API quitada')
 }
 
 function guardarConfig () {

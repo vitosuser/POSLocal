@@ -149,6 +149,22 @@ const MIGRATIONS = [
     primera   TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     ultima    TEXT NOT NULL DEFAULT (datetime('now','localtime'))
   );
+  `,
+  // ---- v9: compras que suman stock, datos de la factura y vinculos proveedor-producto ----
+  `
+  CREATE TABLE IF NOT EXISTS proveedor_productos (
+    proveedor_id       INTEGER NOT NULL REFERENCES proveedores(id) ON DELETE CASCADE,
+    clave              TEXT NOT NULL,             -- 'c:<codigo del proveedor>' o 'd:<descripcion normalizada>'
+    descripcion        TEXT NOT NULL DEFAULT '',  -- como figura en la factura
+    codigo_barras      TEXT NOT NULL,
+    unidades_por_bulto REAL NOT NULL DEFAULT 1,
+    actualizado_en     TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    PRIMARY KEY (proveedor_id, clave)
+  );
+  ALTER TABLE compras ADD COLUMN factura_total INTEGER NOT NULL DEFAULT 0;   -- centavos, segun la factura
+  ALTER TABLE compras ADD COLUMN factura_numero TEXT NOT NULL DEFAULT '';
+  ALTER TABLE compras ADD COLUMN stock_aplicado INTEGER NOT NULL DEFAULT 0;  -- 1 = sumo stock y actualizo costos
+  ALTER TABLE compras_items ADD COLUMN costo_anterior INTEGER NOT NULL DEFAULT 0;
   `
 ]
 
@@ -182,6 +198,10 @@ const SETTING_DEFAULTS = {
   backup_ultimo_archivo: '',
   // Facturas de compra (reposicion)
   facturas_carpeta: '',
+  // Lectura de facturas con IA (API de Claude)
+  ia_api_key: '',                   // cifrada con safeStorage cuando el sistema lo permite
+  ia_modelo: 'claude-haiku-5-5',
+  margen_default: '40',             // % de ganancia sugerido para productos nuevos sin referencia
   // Privacidad en el mostrador
   ocultar_totales: '0',             // '1' = oculta ventas/total del dia
   resumen_dia_abierto: '0',         // '1' = muestra el panel de estadisticas del dia

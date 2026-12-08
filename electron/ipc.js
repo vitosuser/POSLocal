@@ -1,9 +1,13 @@
 'use strict'
 
-const { ipcMain, BrowserWindow, dialog, app, shell } = require('electron')
+const { ipcMain, BrowserWindow, dialog, app, shell, safeStorage, nativeImage } = require('electron')
+const crypto = require('crypto')
+const fs = require('fs')
+const path = require('path')
 const store = require('./store.js')
 const backup = require('./backup.js')
 const facturas = require('./facturas.js')
+const lector = require('./lector-facturas.js')
 const ticket = require('./printer/ticket.js')
 const red = require('./printer/red.js')
 const { exportarReportePdf } = require('./reporte-pdf.js')
@@ -97,8 +101,130 @@ function registrarIpc (ctx) {
   ipcMain.handle('proveedores:remove', conOK((id) => store.eliminarProveedor(db, id)))
 
   // ---- Settings ----
-  ipcMain.handle('settings:getAll', conOK(() => store.obtenerSettings(db)))
-  ipcMain.handle('settings:setMany', conOK((d) => store.guardarSettings(db, d || {})))
+  // la clave de API nunca viaja a la pantalla: solo se informa si esta cargada
+  const settingsParaPantalla = (s) => ({ ...s, ia_api_key: '', ia_api_key_configurada: s.ia_api_key ? '1' : '0' })
+  ipcMain.handle('settings:getAll', conOK(() => settingsParaPantalla(store.obtenerSettings(db))))
+  ipcMain.handle('settings:setMany', conOK((d) => {
+    const datos = { ...(d || {}) }
+    delete datos.ia_api_key // se cambia solo con ia:guardarClave
+    return settingsParaPantalla(store.guardarSettings(db, datos))
+  }))
+
+  // ---- Lectura de facturas con IA ----
+  const leerClaveApi = () => {
+    const guardada = String(store.obtenerSettings(db).ia_api_key || '')
+    if (!guardada) return ''
+    if (guardada.startsWith('enc:')) {
+      try { return safeStorage.decryptString(Buffer.from(guardada.slice(4), 'base64')) } catch (_) { return '' }
+    }
+    return guardada.startsWith('txt:') ? guardada.slice(4) : guardada
+  }
+  const crearClienteIa = () => {
+    const Anthropic = require('@anthropic-ai/sdk')
+    const clave = leerClaveApi()
+    try {
+      return clave ? new Anthropic({ apiKey: clave }) : new Anthropic()
+    } catch (_) {
+      throw new Error('Cargá la clave de API de Claude en Configuración → Lectura de facturas')
+    }
+  }
+  const modeloIa = () => {
+    const m = String(store.obtenerSettings(db).ia_modelo || '')
+    return lector.MODELOS[m] ? m : lector.MODELO_DEFECTO
+  }
+
+  ipcMain.handle('ia:estado', conOK(() => ({
+    configurada: !!leerClaveApi(),
+    modelo: modeloIa(),
+    modelos: lector.MODELOS
+  })))
+  ipcMain.handle('ia:guardarClave', conOK((clave) => {
+    const c = String(clave || '').trim()
+    if (!c) throw new Error('Pegá la clave de API')
+    if (!/^sk-ant-/.test(c)) throw new Error('La clave de API de Anthropic empieza con "sk-ant-"')
+    const valor = safeStorage.isEncryptionAvailable()
+      ? 'enc:' + safeStorage.encryptString(c).toString('base64')
+      : 'txt:' + c
+    store.guardarSettings(db, { ia_api_key: valor })
+    return { configurada: true }
+  }))
+  ipcMain.handle('ia:borrarClave', conOK(() => {
+    store.guardarSettings(db, { ia_api_key: '' })
+    return { configurada: false }
+  }))
+  ipcMain.handle('ia:probar', conOKAsync(async () => {
+    const Anthropic = require('@anthropic-ai/sdk')
+    const client = crearClienteIa()
+    try {
+      const m = await client.models.retrieve(modeloIa())
+      return { ok: true, modelo: m.display_name || m.id }
+    } catch (e) {
+      throw new Error(lector.mensajeError(e, Anthropic))
+    }
+  }))
+
+  // archivo elegido al leer una factura, hasta que se guarde la compra
+  const facturasLeidas = new Map()
+  const asegurarCarpetaFacturas = () => {
+    const s = store.obtenerSettings(db)
+    if (String(s.facturas_carpeta || '').trim()) return
+    store.guardarSettings(db, { facturas_carpeta: path.join(app.getPath('userData'), 'facturas') })
+  }
+  const archivoParaIa = (ruta) => {
+    const ext = path.extname(ruta).toLowerCase()
+    const stat = fs.statSync(ruta)
+    if (stat.size > facturas.FACTURA_MAX_BYTES) {
+      throw new Error(`La factura supera el máximo de ${facturas.FACTURA_MAX_BYTES / 1024 / 1024} MB`)
+    }
+    if (ext === '.pdf') return { mime: 'application/pdf', data: fs.readFileSync(ruta).toString('base64') }
+    if (!facturas.FACTURA_MIMES[ext]) throw new Error('Formato no admitido: usá PDF, JPG o PNG')
+    // las fotos del celular se achican: se leen igual de bien y la consulta sale mas barata
+    let img = nativeImage.createFromPath(ruta)
+    if (img.isEmpty()) throw new Error('No se pudo abrir la imagen de la factura')
+    const { width, height } = img.getSize()
+    const LADO = 2000
+    if (Math.max(width, height) > LADO) {
+      img = width >= height ? img.resize({ width: LADO, quality: 'best' }) : img.resize({ height: LADO, quality: 'best' })
+    }
+    return { mime: 'image/jpeg', data: img.toJPEG(88).toString('base64') }
+  }
+
+  ipcMain.handle('compras:leerFactura', conOKAsync(async (opciones) => {
+    const proveedorId = Number((opciones || {}).proveedor_id) || null
+    const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null
+    const elegido = await dialog.showOpenDialog(win, {
+      title: 'Elegí la foto o el PDF de la factura',
+      properties: ['openFile'],
+      filters: [{ name: 'Facturas', extensions: ['jpg', 'jpeg', 'png', 'pdf'] }]
+    })
+    if (elegido.canceled || !elegido.filePaths.length) return { cancelado: true }
+    const ruta = elegido.filePaths[0]
+    const archivo = archivoParaIa(ruta)
+    const Anthropic = require('@anthropic-ai/sdk')
+    const client = crearClienteIa()
+    const { productos, categorias } = store.catalogoParaLectura(db)
+    let lectura
+    try {
+      lectura = await lector.leerFactura({ client, modelo: modeloIa(), archivo, catalogo: productos, categorias })
+    } catch (e) {
+      throw new Error(lector.mensajeError(e, Anthropic))
+    }
+    const token = crypto.randomUUID()
+    facturasLeidas.set(token, ruta)
+    return {
+      token,
+      archivo_nombre: path.basename(ruta),
+      cabecera: {
+        proveedor: lectura.proveedor, numero: lectura.numero, fecha: lectura.fecha, tipo: lectura.tipo,
+        total: lectura.total_cents, precios_incluyen_iva: lectura.precios_incluyen_iva,
+        observaciones: lectura.observaciones, modelo: lectura.modelo
+      },
+      renglones: lectura.renglones,
+      filas: store.prepararLectura(db, proveedorId, lectura)
+    }
+  }))
+  // al cambiar de proveedor se vuelven a cruzar los renglones con sus vinculos
+  ipcMain.handle('compras:recruzar', conOK((d) => store.prepararLectura(db, (d || {}).proveedor_id, { renglones: (d || {}).renglones || [] })))
 
   // ---- Backup ----
   ipcMain.handle('backup:now', conOK(() => {
@@ -148,7 +274,23 @@ function registrarIpc (ctx) {
   // ---- Compras / Reposicion ----
   ipcMain.handle('compras:list', conOK((f) => store.listarCompras(db, f || {})))
   ipcMain.handle('compras:get', conOK((id) => store.obtenerCompra(db, id)))
-  ipcMain.handle('compras:save', conOK((c) => store.guardarCompra(db, c || {})))
+  ipcMain.handle('compras:save', conOK((c) => {
+    const datos = { ...(c || {}) }
+    const token = datos.factura_token
+    delete datos.factura_token
+    const compra = store.guardarCompra(db, datos)
+    const ruta = token ? facturasLeidas.get(token) : null
+    if (!ruta) return compra
+    facturasLeidas.delete(token)
+    try {
+      asegurarCarpetaFacturas()
+      return facturas.adjuntarFactura(db, compra.id, ruta) && store.obtenerCompra(db, compra.id)
+    } catch (e) {
+      // la compra ya quedo guardada: solo se avisa que la factura no se pudo copiar
+      return { ...compra, aviso_factura: e.message }
+    }
+  }))
+  ipcMain.handle('compras:estadisticas', conOK((f) => store.estadisticasCompras(db, f || {})))
   ipcMain.handle('compras:remove', conOK((id) => store.eliminarCompra(db, id)))
   ipcMain.handle('compras:adjuntar', conOKAsync(async (id) => {
     const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null

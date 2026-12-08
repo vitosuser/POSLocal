@@ -50,7 +50,16 @@ const api = {
     guardar: (compra) => invoke('compras:save', compra),
     eliminar: (id) => invoke('compras:remove', id),
     adjuntarFactura: (id) => invoke('compras:adjuntar', id),
-    verFactura: (id) => invoke('compras:verFactura', id)
+    verFactura: (id) => invoke('compras:verFactura', id),
+    leerFactura: (opciones) => invoke('compras:leerFactura', opciones),
+    recruzar: (datos) => invoke('compras:recruzar', datos),
+    estadisticas: (filtro) => invoke('compras:estadisticas', filtro)
+  },
+  ia: {
+    estado: () => invoke('ia:estado'),
+    guardarClave: (clave) => invoke('ia:guardarClave', clave),
+    borrarClave: () => invoke('ia:borrarClave'),
+    probar: () => invoke('ia:probar')
   },
   settings: {
     getAll: () => invoke('settings:getAll'),
