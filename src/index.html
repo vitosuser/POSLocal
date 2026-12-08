@@ -63,83 +63,96 @@
 
       <!-- ========== SECCION VENTA ========== -->
       <section id="seccion-venta" class="seccion activa">
-        <header class="section-header">
+        <!-- 1. barra superior: buscar + acciones + hora -->
+        <header class="venta-top">
           <div class="search-wrap">
             <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.7-3.7"/></svg>
             <input id="buscador-venta" type="text" autocomplete="off" spellcheck="false"
                    placeholder="Escaneá o escribí el código / nombre del producto..." autofocus>
-            <button id="btn-explorar" class="btn btn-ghost" type="button" title="Ver productos por categoría">Ver productos</button>
-            <button id="btn-agregar-lista" class="btn btn-ghost" type="button" title="Agregar a la lista">+ Agregar listado</button>
             <div id="sugerencias" class="sugerencias oculto"></div>
           </div>
+          <button id="btn-explorar" class="btn" type="button" title="Ver productos por categoría">
+            <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+            Ver productos
+          </button>
+          <button id="btn-agregar-lista" class="btn" type="button" title="Agregar a la lista">
+            <svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+            Agregar listado
+          </button>
           <div class="clock" id="clock"></div>
         </header>
 
+        <!-- 2. pestanas de ventas abiertas -->
         <div id="venta-tabs" class="venta-tabs"></div>
 
+        <!-- 3. carrito (solo productos) | ticket (total + cobro) -->
         <div class="venta-layout">
-          <!-- carrito -->
           <div class="carrito panel">
-            <div class="panel-titulo">
-              <h2>Compra en curso</h2>
-              <span class="badge" id="carrito-conteo">0 artículos</span>
-            </div>
             <div class="tabla-scroll">
               <table class="tabla" id="tabla-carrito">
                 <thead>
-                  <tr><th>Producto</th><th>Precio</th><th>Cant.</th><th>Total</th><th></th></tr>
+                  <tr><th class="col-n">#</th><th>Producto</th><th class="num">Precio</th><th class="col-cant">Cantidad</th><th class="num">Subtotal</th><th></th></tr>
                 </thead>
                 <tbody id="carrito-body"></tbody>
               </table>
-              <div class="vacio" id="carrito-vacio">
-                <p>Escaneá productos para empezar la venta.</p>
+              <div class="vacio carrito-vacio" id="carrito-vacio">
+                <svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M11 8v8M15 8v8M18 8v8"/></svg>
+                <strong>Escaneá un producto para empezar</strong>
+                <p>o buscalo por código o nombre en la barra de arriba.</p>
               </div>
             </div>
             <div class="carrito-manual" title="Producto de emergencia: se suma a esta venta, no se guarda en productos ni descuenta stock">
-              <span class="carrito-manual-etq">Sin cargar:</span>
+              <span class="carrito-manual-etq">Producto sin cargar</span>
               <input id="c-manual-nombre" type="text" autocomplete="off" maxlength="120" placeholder="Nombre del producto">
               <input id="c-manual-precio" type="number" step="0.01" min="0" placeholder="Precio">
               <button type="button" id="btn-manual-agregar" class="btn">+ Agregar</button>
             </div>
-            <div class="carrito-foot">
-              <div class="tot-title">TOTAL</div>
+          </div>
+
+          <aside class="ticket panel">
+            <div class="ticket-total">
+              <div class="tot-title">Total a cobrar</div>
               <div class="tot-amount" id="total-carrito">$ 0,00</div>
-            </div>
-          </div>
-
-          <!-- panel de cobro -->
-          <div class="cobro panel">
-            <div class="panel-titulo">
-              <h2>Cobro</h2>
-              <button id="btn-ojo-totales" class="btn btn-ghost btn-ojo" type="button"
-                      title="Mostrar estadísticas del día" aria-expanded="false"></button>
-            </div>
-            <div class="cobro-venta-dia oculto" id="resumen-dia">
-              <div class="cobro-item">
-                <span>Ventas hoy</span>
-                <strong id="ventas-hoy-cant">0</strong>
-              </div>
-              <div class="cobro-item">
-                <span>Total hoy</span>
-                <strong id="ventas-hoy-total">$ 0,00</strong>
-              </div>
-              <div class="cobro-item" id="tot-mtd">
-                <span id="tot-mtd-nombre">Pago</span>
-                <strong id="tot-mtd-valor">-</strong>
-              </div>
+              <div class="tot-meta" id="carrito-conteo">0 artículos</div>
             </div>
 
-            <div class="metodos">
-              <span class="metodos-titulo">Método de pago</span>
-              <div class="metodos-grid" id="metodos-pago"></div>
+            <div class="ticket-body">
+              <div class="metodos">
+                <span class="metodos-titulo">Método de pago</span>
+                <div class="metodos-grid" id="metodos-pago"></div>
+              </div>
+
+              <div class="resumen-dia-box">
+                <div class="resumen-dia-head">
+                  <span class="metodos-titulo">Resumen del día</span>
+                  <button id="btn-ojo-totales" class="btn btn-ghost btn-ojo" type="button"
+                          title="Mostrar estadísticas del día" aria-expanded="false"></button>
+                </div>
+                <div class="cobro-venta-dia oculto" id="resumen-dia">
+                  <div class="cobro-item">
+                    <span>Ventas hoy</span>
+                    <strong id="ventas-hoy-cant">0</strong>
+                  </div>
+                  <div class="cobro-item">
+                    <span>Total hoy</span>
+                    <strong id="ventas-hoy-total">$ 0,00</strong>
+                  </div>
+                  <div class="cobro-item" id="tot-mtd">
+                    <span id="tot-mtd-nombre">Pago</span>
+                    <strong id="tot-mtd-valor">-</strong>
+                  </div>
+                </div>
+              </div>
             </div>
 
-            <button id="btn-cobrar" class="btn btn-cobrar" disabled>
-              <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
-              Cobrar
-            </button>
-            <button id="btn-limpiar" class="btn btn-flat">Limpiar venta</button>
-          </div>
+            <div class="ticket-foot">
+              <button id="btn-cobrar" class="btn btn-cobrar" disabled>
+                <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
+                Cobrar
+              </button>
+              <button id="btn-limpiar" class="btn btn-flat btn-limpiar">Limpiar venta</button>
+            </div>
+          </aside>
         </div>
       </section>
 

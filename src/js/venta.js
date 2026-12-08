@@ -744,7 +744,9 @@ function renderCarrito () {
   let total = 0
   let cantidad = 0
 
+  let n = 0
   Venta.carrito.forEach((item, codigo) => {
+    n++
     const linea = totalLinea(item)
     total += linea
     cantidad += item.producto.por_peso ? 1 : item.cantidad
@@ -754,17 +756,18 @@ function renderCarrito () {
     const f = fmtMoneda
     const peso = !!item.producto.por_peso
     tr.innerHTML = `
-      <td><strong>${esc(item.producto.nombre)}</strong>
+      <td class="col-n">${n}</td>
+      <td><div class="prod-nombre" title="${esc(item.producto.nombre)}">${esc(item.producto.nombre)}</div>
         ${item.producto.manual
-          ? '<span class="codigo-chip manual">A mano</span>'
+          ? '<span class="codigo-chip manual">Sin cargar</span>'
           : `<span class="codigo-chip">${esc(item.producto.codigo_barras)}</span>`}</td>
-      <td class="num">${f(item.producto.precio)}${peso ? '<small>/kg</small>' : ''}</td>
-      <td class="num"><div class="cantidad-control">
+      <td class="num precio">${f(item.producto.precio)}${peso ? '<small>/kg</small>' : ''}</td>
+      <td class="col-cant"><div class="cantidad-control">
         <button type="button" data-accion="menos">−</button>
         <input type="number" min="0.001" step="${peso ? '0.001' : '1'}" value="${item.cantidad}" data-codigo="${esc(codigo)}">
         <button type="button" data-accion="mas">+</button>${peso ? '<span class="unidad">kg</span>' : ''}
       </div></td>
-      <td class="num"><strong>${f(linea)}</strong></td>
+      <td class="num subtotal">${f(linea)}</td>
       <td><button type="button" class="btn btn-flat btn-x" data-accion="quitar">✕</button></td>`
     tr.querySelector('[data-accion="quitar"]').addEventListener('click', () => {
       Venta.carrito.delete(codigo)
@@ -784,7 +787,8 @@ function renderCarrito () {
   })
 
   $('#total-carrito').textContent = fmtMoneda(total)
-  $('#carrito-conteo').textContent = `${cantidad} artículos`
+  const nProd = Venta.carrito.size
+  $('#carrito-conteo').textContent = `${cantidad} ${cantidad === 1 ? 'artículo' : 'artículos'} · ${nProd} ${nProd === 1 ? 'producto' : 'productos'}`
   vacio.classList.toggle('oculto', Venta.carrito.size > 0)
   $('#btn-cobrar').disabled = Venta.carrito.size === 0
   renderPestanas()
