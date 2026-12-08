@@ -261,7 +261,9 @@ function listarVentas (db, { desde, hasta, estado, sinItems = false } = {}) {
   if (hasta) { conds.push(`v.fecha_hora < date(?, '+1 day')`); params.push(hasta) }
   if (estado) { conds.push(`v.estado = ?`); params.push(estado) }
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : ''
-  const ventas = db.prepare(`SELECT v.*, (SELECT COUNT(*) FROM ventas_items i WHERE i.venta_id = v.id) AS cant_items
+  const ventas = db.prepare(`SELECT v.*, (SELECT COUNT(*) FROM ventas_items i WHERE i.venta_id = v.id) AS cant_items,
+                                    (SELECT c.estado FROM comprobantes c WHERE c.venta_id = v.id AND c.tipo = 11 AND c.estado <> 'anulado'
+                                     ORDER BY c.id DESC LIMIT 1) AS factura_estado
                              FROM ventas v ${where} ORDER BY v.id DESC`).all(...params)
   if (!ventas.length) return ventas
   if (sinItems) {

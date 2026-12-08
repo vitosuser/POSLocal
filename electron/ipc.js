@@ -7,11 +7,14 @@ const facturas = require('./facturas.js')
 const ticket = require('./printer/ticket.js')
 const red = require('./printer/red.js')
 const { exportarReportePdf } = require('./reporte-pdf.js')
+const arca = require('./arca/facturador.js')
+const arcaQr = require('./arca/qr.js')
 
 const pkg = require('../package.json')
 
 function registrarIpc (ctx) {
   const { db, app } = ctx
+  const facturador = ctx.facturador || new arca.Facturador(db)
 
   const enviarBuffer = async (settings, buffer) => {
     const modo = settings.imp_papel === 'serie' || settings.imp_papel === 'red'
@@ -26,11 +29,11 @@ function registrarIpc (ctx) {
     throw new Error('Tipo de impresora no soportado: usa Red o Serie')
   }
 
-  const imprimirTicket = async (venta, settings) => {
+  const imprimirTicket = async (venta, settings, fiscal = null) => {
     const papel = settings.imp_papel
     if (papel === 'desactivada') return { ok: false, omitido: true }
-
     const datos = {
+      fiscal,
       settings, ventaId: venta.id, fecha: venta.fecha_hora,
       operador: venta.operador, items: venta.items,
       subtotal: venta.subtotal, descuento: venta.descuento, total: venta.total,
@@ -40,6 +43,7 @@ function registrarIpc (ctx) {
 
     try {
       if (papel === 'sistema') {
+        if (fiscal && fiscal.qrUrl) datos.qrImg = await arcaQr.qrDataUrl(fiscal.qrUrl)
         await imprimirComoSistema(ticket.ticketVentaHtml(datos))
       } else {
         await enviarBuffer(settings, ticket.ticketVenta(datos))
@@ -67,10 +71,40 @@ function registrarIpc (ctx) {
   ipcMain.handle('productos:renombrarCategoria', conOK((d) => store.renombrarCategoria(db, (d || {}).desde, (d || {}).hasta)))
 
   // ---- Ventas ----
-  ipcMain.handle('ventas:create', conOK((d) => store.crearVenta(db, d || {})))
+  ipcMain.handle('ventas:create', conOK((d) => {
+    const r = store.crearVenta(db, d || {})
+    // la venta ya quedo guardada: un problema con ARCA nunca la revierte
+    try {
+      const cbte = arca.encolarFactura(db, r.ventaId)
+      if (cbte) {
+        r.factura = 'pendiente'
+        facturador.procesar(cbte.id)
+      }
+    } catch (e) {
+      r.factura = 'error'
+      r.facturaError = e.message
+    }
+    return r
+  }))
   ipcMain.handle('ventas:list', conOK((d) => store.listarVentas(db, d || {})))
-  ipcMain.handle('ventas:detail', conOK((id) => store.obtenerVenta(db, id)))
-  ipcMain.handle('ventas:annul', conOK((id) => store.anularVenta(db, id)))
+  ipcMain.handle('ventas:detail', conOK((id) => {
+    const v = store.obtenerVenta(db, id)
+    if (v) v.comprobantes = arca.comprobantesDeVenta(db, v.id).map(c => arca.datosFiscales(db, c))
+    return v
+  }))
+  ipcMain.handle('ventas:annul', conOK((id) => {
+    const r = store.anularVenta(db, id)
+    try {
+      const nc = arca.encolarNotaCredito(db, id)
+      if (nc) {
+        r.notaCredito = 'pendiente'
+        facturador.procesar(nc.id)
+      }
+    } catch (e) {
+      r.notaCreditoError = e.message
+    }
+    return r
+  }))
   ipcMain.handle('ventas:totales', conOK((d) => store.totalesDelDia(db, d || {})))
 
   // ---- Stock ----
@@ -137,7 +171,39 @@ function registrarIpc (ctx) {
     const venta = store.obtenerVenta(db, id)
     if (!venta) throw new Error('Venta no encontrada')
     const s = store.obtenerSettings(db)
-    return imprimirTicket(venta, s)
+    // si la venta se esta facturando, se espera el CAE un rato antes de imprimir
+    let fiscal = null
+    try {
+      const cbte = await facturador.esperarVenta(venta.id, 8000)
+      fiscal = arca.datosFiscales(db, cbte)
+    } catch (_) {}
+    const r = await imprimirTicket(venta, s, fiscal)
+    if (fiscal && r && typeof r === 'object') r.factura = fiscal.estado
+    return r
+  }))
+
+  // ---- ARCA (facturacion electronica) ----
+  ipcMain.handle('arca:probar', conOKAsync(() => facturador.probarConexion()))
+  ipcMain.handle('arca:resumen', conOK(() => arca.resumen(db)))
+  ipcMain.handle('arca:pendientes', conOK(() => arca.pendientes(db)))
+  ipcMain.handle('arca:reintentar', conOKAsync(async (id) => {
+    arca.reintentar(db, id)
+    return arca.datosFiscales(db, await facturador.procesar(id))
+  }))
+  ipcMain.handle('arca:reintentarTodos', conOKAsync(async () => {
+    await facturador.procesarPendientes()
+    return arca.resumen(db)
+  }))
+  ipcMain.handle('arca:generarCsr', conOKAsync(async () => {
+    const csr = require('./arca/csr.js')
+    const path = require('path')
+    const s = store.obtenerSettings(db)
+    const ambiente = s.arca_ambiente === 'prod' ? 'prod' : 'homo'
+    const par = csr.generarClaveYCsr({ cuit: s.arca_cuit, nombre: 'vitpos', organizacion: s.arca_razon_social || s.nombre_negocio })
+    const rutas = csr.guardarClaveYCsr(path.join(app.getPath('userData'), 'arca'), ambiente, s.arca_cuit, par)
+    store.guardarSettings(db, { arca_key_path: rutas.keyPath })
+    shell.showItemInFolder(rutas.csrPath)
+    return { ...rutas, csrPem: par.csrPem, ambiente }
   }))
 
   // ---- Compras / Reposicion ----
@@ -199,6 +265,19 @@ function registrarIpc (ctx) {
       } catch (_) {}
     }
     const result = await dialog.showOpenDialog(win, props)
+    if (result.canceled || !result.filePaths.length) return { cancelado: true }
+    return { path: result.filePaths[0] }
+  }))
+  ipcMain.handle('dialog:openFile', conOKAsync(async (opciones) => {
+    const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null
+    const o = opciones || {}
+    const result = await dialog.showOpenDialog(win, {
+      title: o.titulo || 'Elegir archivo',
+      properties: ['openFile'],
+      filters: Array.isArray(o.extensiones) && o.extensiones.length
+        ? [{ name: o.nombreFiltro || 'Archivos', extensions: o.extensiones }, { name: 'Todos', extensions: ['*'] }]
+        : undefined
+    })
     if (result.canceled || !result.filePaths.length) return { cancelado: true }
     return { path: result.filePaths[0] }
   }))

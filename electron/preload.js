@@ -67,8 +67,17 @@ const api = {
   app: {
     info: () => invoke('app:info')
   },
+  arca: {
+    probar: () => invoke('arca:probar'),
+    resumen: () => invoke('arca:resumen'),
+    pendientes: () => invoke('arca:pendientes'),
+    reintentar: (id) => invoke('arca:reintentar', id),
+    reintentarTodos: () => invoke('arca:reintentarTodos'),
+    generarCsr: () => invoke('arca:generarCsr')
+  },
   dialog: {
     openFolder: (opciones) => invoke('dialog:openFolder', opciones),
+    openFile: (opciones) => invoke('dialog:openFile', opciones),
     verificarCarpeta: (ruta) => invoke('dialog:verificarCarpeta', ruta)
   }
 }

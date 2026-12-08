@@ -816,8 +816,13 @@ async function confirmarCobro () {
         }
         if (imp && !imp.ok) {
           toast(`Venta guardada, pero no se imprimió: ${imp.error}`, 'error')
+        } else if (imp && imp.datos && imp.datos.factura && imp.datos.factura !== 'autorizado') {
+          toast(`Venta N° ${r.datos.ventaId}: factura pendiente en ARCA. Se reintenta sola; podés reimprimirla desde el Historial.`, 'error')
         }
       }).catch(() => {})
+    }
+    if (r.datos.factura === 'error') {
+      toast(`Venta guardada, pero no se pudo generar la factura: ${r.datos.facturaError}`, 'error')
     }
   } catch (e) {
     toast((e && e.message) || 'Error al confirmar la venta', 'error')

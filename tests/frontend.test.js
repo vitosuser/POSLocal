@@ -108,6 +108,7 @@ function crearApi () {
     },
     dialog: {
       openFolder: async () => ({ ok: true, datos: { path: '/tmp/elegida' } }),
+      openFile: async () => ({ ok: true, datos: { path: '/tmp/cert.crt' } }),
       verificarCarpeta: async (ruta) => ({ ok: true, datos: { ruta: '/tmp/elegida', creada: false } })
     },
     stock: {
@@ -129,6 +130,14 @@ function crearApi () {
     },
     app: {
       info: async () => ({ ok: true, datos: { version: '0.1.0', nombre: 'VitPos', userData: '/tmp/x', dbPath: '/tmp/x/vitpos.db', plataforma: 'linux' } })
+    },
+    arca: {
+      probar: async () => ({ ok: false, error: 'sin conexion' }),
+      resumen: async () => ({ ok: true, datos: { pendiente: 0, autorizado: 0, rechazado: 0, anulado: 0 } }),
+      pendientes: async () => ({ ok: true, datos: [] }),
+      reintentar: async () => ({ ok: true, datos: { estado: 'pendiente' } }),
+      reintentarTodos: async () => ({ ok: true, datos: { pendiente: 0, autorizado: 0, rechazado: 0, anulado: 0 } }),
+      generarCsr: async () => ({ ok: true, datos: { keyPath: '/tmp/a.key', csrPath: '/tmp/a.csr', ambiente: 'homo' } })
     }
   }
 }

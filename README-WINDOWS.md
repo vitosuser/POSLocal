@@ -87,3 +87,24 @@ npm run dist:win
 ```
 
 Eso genera el instalador NSIS y el portable en `dist\`.
+
+## Facturación electrónica (ARCA)
+
+VitPos puede emitir una **Factura C** (monotributo) por cada venta, con CAE y código QR.
+
+1. **Trámites previos** (en ARCA, con clave fiscal nivel 3): adhesión al Monotributo y alta de un
+   punto de venta del tipo *"Factura Electrónica – Monotributo – Web Services"*.
+2. **Configuración → Facturación electrónica (ARCA)**: cargá CUIT, razón social, domicilio, IIBB,
+   inicio de actividades y punto de venta. Dejá el ambiente en **Homologación** para probar.
+3. Tocá **Generar clave y pedido (CSR)**. Se crea la clave privada en la carpeta de datos de VitPos
+   (`arca/*.key`, no la compartas) y un archivo `.csr`.
+   - Homologación: subí el `.csr` en el servicio *"WSASS – Autogestión Certificados Homologación"*.
+   - Producción: subilo en *"Administración de Certificados Digitales"* y luego, en el
+     *"Administrador de Relaciones de Clave Fiscal"*, asociá el certificado al servicio **wsfe**.
+4. Descargá el `.crt`, elegilo en **Certificado (.crt)** y tocá **Probar conexión**.
+5. Activá **Facturar automáticamente cada venta**.
+
+Si ARCA no responde, la venta se guarda igual y la factura queda **pendiente**: se reintenta sola
+cada 2 minutos y se puede reintentar o reimprimir desde **Historial → Ver**. Anular una venta
+facturada emite una **Nota de crédito C**. El certificado vence a los 2 años: repetí los pasos 3–4.
+Para pasar a producción hace falta un certificado de producción (el de homologación no sirve).

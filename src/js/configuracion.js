@@ -6,7 +6,9 @@ const CONFIG_CAMPOS = [
   'imp_papel', 'imp_tipo_conexion', 'imp_ip', 'imp_puerto_red', 'imp_serie_puerto',
   'imp_serie_baudrate', 'imp_ancho',
   'backup_activado', 'backup_carpeta', 'backup_frecuencia', 'backup_hora',
-  'facturas_carpeta'
+  'facturas_carpeta',
+  'arca_habilitado', 'arca_ambiente', 'arca_cuit', 'arca_razon_social', 'arca_domicilio',
+  'arca_iibb', 'arca_inicio_act', 'arca_pto_vta', 'arca_cert_path', 'arca_key_path'
 ]
 
 function initConfiguracion () {
@@ -18,6 +20,7 @@ function initConfiguracion () {
   $('#btn-verificar-backup').addEventListener('click', () => verificarCarpetaCampo('backup_carpeta', '#backup-carpeta-estado'))
   $('#btn-verificar-facturas').addEventListener('click', () => verificarCarpetaCampo('facturas_carpeta', '#facturas-carpeta-estado'))
   $('#btn-copiar-db-ruta').addEventListener('click', copiarRutaDb)
+  if ($('#config-arca')) initConfigArca()
   const btnAtajosReset = $('#btn-atajos-reset')
   if (btnAtajosReset) btnAtajosReset.addEventListener('click', restablecerAtajos)
 
@@ -256,4 +259,84 @@ async function copiarRutaDb () {
     $('#db-ruta').select()
     toast('Copiá la ruta seleccionada con Ctrl+C', 'error')
   }
+}
+
+// ---------- Facturacion electronica (ARCA) ----------
+
+function initConfigArca () {
+  $('#btn-arca-cert').addEventListener('click', () => elegirArchivoArca('arca_cert_path', 'Certificado de ARCA', ['crt', 'pem', 'cer']))
+  $('#btn-arca-key').addEventListener('click', () => elegirArchivoArca('arca_key_path', 'Clave privada', ['key', 'pem']))
+  $('#btn-arca-csr').addEventListener('click', generarCsrArca)
+  $('#btn-arca-probar').addEventListener('click', probarArca)
+  $('#btn-arca-pendientes').addEventListener('click', reintentarPendientesArca)
+  $('[name="arca_ambiente"]').addEventListener('change', (e) => {
+    if (e.target.value === 'prod') toast('Producción: las facturas que emitas serán reales. Revisá el certificado de producción.', 'error')
+  })
+  cargarEstadoArca()
+}
+
+async function elegirArchivoArca (campo, titulo, extensiones) {
+  const r = await window.api.dialog.openFile({ titulo, extensiones, nombreFiltro: titulo })
+  if (!r.ok) return toast(r.error, 'error')
+  if (r.datos && r.datos.cancelado) return
+  $(`[name="${campo}"]`).value = r.datos.path
+}
+
+async function generarCsrArca () {
+  try { await guardarConfig() } catch (_) { return }
+  if (!await confirmar('Se va a generar una clave privada nueva y el pedido de certificado (CSR) para subir a ARCA. ¿Continuar?')) return
+  const btn = $('#btn-arca-csr')
+  btn.disabled = true
+  try {
+    const r = await window.api.arca.generarCsr()
+    if (!r.ok) return toast(r.error, 'error')
+    $('[name="arca_key_path"]').value = r.datos.keyPath
+    App.settings.arca_key_path = r.datos.keyPath
+    const donde = r.datos.ambiente === 'prod'
+      ? 'ARCA → "Administración de Certificados Digitales"'
+      : 'ARCA → "WSASS - Autogestión Certificados Homologación"'
+    $('#arca-estado').innerHTML = `<span class="estado-chip completada">✓ Clave y CSR generados</span>
+      <br>Subí el archivo <span class="mono">${esc(r.datos.csrPath)}</span> en ${esc(donde)},
+      descargá el certificado (.crt), asocialo al servicio <strong>wsfe</strong> y elegilo arriba.`
+  } finally {
+    btn.disabled = false
+  }
+}
+
+async function probarArca () {
+  try { await guardarConfig() } catch (_) { return }
+  const btn = $('#btn-arca-probar')
+  btn.disabled = true
+  $('#arca-estado').textContent = 'Conectando con ARCA…'
+  try {
+    const r = await window.api.arca.probar()
+    if (!r.ok) {
+      $('#arca-estado').innerHTML = `<span class="badge rojo">✗ Sin conexión</span> ${esc(r.error)}`
+      return
+    }
+    const d = r.datos
+    $('#arca-estado').innerHTML = `<span class="estado-chip completada">✓ Conectado a ARCA (${d.ambiente === 'prod' ? 'producción' : 'homologación'})</span>
+      <br>Servidores: app ${esc(d.servidores.app)} · base ${esc(d.servidores.db)} · auth ${esc(d.servidores.auth)}
+      <br>Punto de venta ${d.ptoVta}: última Factura C autorizada N° ${d.ultimaFactura}`
+    cargarEstadoArca(true)
+  } finally {
+    btn.disabled = false
+  }
+}
+
+async function reintentarPendientesArca () {
+  const r = await window.api.arca.reintentarTodos()
+  if (!r.ok) return toast(r.error, 'error')
+  cargarEstadoArca()
+  toast(r.datos.pendiente ? `Quedan ${r.datos.pendiente} comprobantes pendientes` : 'No hay comprobantes pendientes ✓', r.datos.pendiente ? 'error' : undefined)
+}
+
+async function cargarEstadoArca (anexar) {
+  const r = await window.api.arca.resumen()
+  if (!r.ok) return
+  const d = r.datos
+  const txt = `Comprobantes: ${d.autorizado} autorizados · ${d.pendiente} pendientes · ${d.rechazado} rechazados`
+  const box = $('#arca-estado')
+  if (anexar) box.innerHTML += `<br>${txt}`
+  else box.textContent = txt
 }

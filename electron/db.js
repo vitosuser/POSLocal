@@ -143,6 +143,45 @@ const MIGRATIONS = [
   `ALTER TABLE productos ADD COLUMN controla_stock INTEGER NOT NULL DEFAULT 1;`
 ]
 
+// Tablas de facturacion electronica (ARCA). Van fuera de MIGRATIONS a proposito:
+// son idempotentes (IF NOT EXISTS) y asi no ocupan un numero de version, de modo
+// que esta funcionalidad puede convivir con migraciones nuevas de otras ramas.
+const ESQUEMA_ARCA = `
+  CREATE TABLE IF NOT EXISTS comprobantes (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    venta_id            INTEGER NOT NULL REFERENCES ventas(id),
+    tipo                INTEGER NOT NULL,                -- 11 = Factura C, 13 = Nota de Credito C
+    pto_vta             INTEGER NOT NULL,
+    numero              INTEGER,                         -- se asigna al pedir el CAE
+    fecha               TEXT NOT NULL,                   -- YYYYMMDD (fecha del comprobante)
+    importe             INTEGER NOT NULL,                -- centavos
+    doc_tipo            INTEGER NOT NULL DEFAULT 99,     -- 99 = consumidor final
+    doc_nro             TEXT NOT NULL DEFAULT '0',
+    cae                 TEXT NOT NULL DEFAULT '',
+    cae_vto             TEXT NOT NULL DEFAULT '',        -- YYYYMMDD
+    estado              TEXT NOT NULL DEFAULT 'pendiente', -- pendiente | autorizado | rechazado | anulado
+    intentos            INTEGER NOT NULL DEFAULT 0,
+    ultimo_error        TEXT NOT NULL DEFAULT '',
+    comprobante_asoc_id INTEGER REFERENCES comprobantes(id),
+    ambiente            TEXT NOT NULL,                   -- homo | prod
+    cuit                TEXT NOT NULL,
+    creado              TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    actualizado         TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_cbte_numero ON comprobantes(ambiente, cuit, tipo, pto_vta, numero);
+  CREATE INDEX IF NOT EXISTS idx_cbte_venta ON comprobantes(venta_id);
+  CREATE INDEX IF NOT EXISTS idx_cbte_estado ON comprobantes(estado);
+  CREATE TABLE IF NOT EXISTS arca_ta (
+    servicio  TEXT NOT NULL,
+    ambiente  TEXT NOT NULL,
+    cuit      TEXT NOT NULL,
+    token     TEXT NOT NULL,
+    sign      TEXT NOT NULL,
+    vence     TEXT NOT NULL,                             -- ISO 8601
+    PRIMARY KEY (servicio, ambiente, cuit)
+  );
+`
+
 const SETTING_DEFAULTS = {
   // Negocio
   nombre_negocio: 'VitPos',
@@ -177,7 +216,18 @@ const SETTING_DEFAULTS = {
   ocultar_totales: '0',             // '1' = oculta ventas/total del dia
   resumen_dia_abierto: '0',         // '1' = muestra el panel de estadisticas del dia
   // Atajos de teclado (JSON id->combo; '' = sin asignar)
-  atajos: ''
+  atajos: '',
+  // Facturacion electronica ARCA (monotributo, Factura C)
+  arca_habilitado: '0',             // '1' = cada venta pide CAE
+  arca_ambiente: 'homo',            // 'homo' (pruebas) | 'prod'
+  arca_cuit: '',
+  arca_razon_social: '',
+  arca_domicilio: '',
+  arca_iibb: '',
+  arca_inicio_act: '',              // YYYY-MM-DD
+  arca_pto_vta: '',
+  arca_cert_path: '',
+  arca_key_path: ''
 }
 
 function openDb (dataDir) {
@@ -190,6 +240,7 @@ function openDb (dataDir) {
   db.exec('PRAGMA foreign_keys = ON')
   db.exec('PRAGMA busy_timeout = 5000')
   migrar(db)
+  db.exec(ESQUEMA_ARCA)
   sembrarDefaults(db)
   return db
 }

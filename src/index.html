@@ -510,6 +510,44 @@
             <div id="facturas-carpeta-estado" class="estado-info"></div>
           </div>
 
+          <div class="panel config-card" id="config-arca">
+            <h2>Facturación electrónica (ARCA)</h2>
+            <p class="hint">Emite una <strong>Factura C</strong> (monotributo) por cada venta a consumidor final.
+               Probá primero en <strong>Homologación</strong> (pruebas, sin validez fiscal) y pasá a Producción
+               cuando ARCA te habilite el punto de venta y el certificado.</p>
+            <label class="check"><input name="arca_habilitado" type="checkbox" value="1"> <span>Facturar automáticamente cada venta</span></label>
+            <label>Ambiente
+              <select name="arca_ambiente">
+                <option value="homo">Homologación (pruebas)</option>
+                <option value="prod">Producción (comprobantes reales)</option>
+              </select>
+            </label>
+            <label>CUIT <input name="arca_cuit" type="text" inputmode="numeric" maxlength="13" placeholder="20123456789"></label>
+            <label>Razón social / Nombre <input name="arca_razon_social" type="text" maxlength="60"></label>
+            <label>Domicilio comercial <input name="arca_domicilio" type="text" maxlength="80"></label>
+            <label>Ingresos Brutos <input name="arca_iibb" type="text" maxlength="30" placeholder="Nro. o &quot;Exento&quot;"></label>
+            <label>Inicio de actividades <input name="arca_inicio_act" type="date"></label>
+            <label>Punto de venta (Web Services) <input name="arca_pto_vta" type="number" min="1" max="99998" placeholder="2"></label>
+            <label>Certificado (.crt)
+              <div style="display:flex;gap:6px;align-items:center">
+                <input name="arca_cert_path" type="text" style="flex:1" class="mono">
+                <button type="button" id="btn-arca-cert" class="btn btn-flat">Buscar…</button>
+              </div>
+            </label>
+            <label>Clave privada (.key)
+              <div style="display:flex;gap:6px;align-items:center">
+                <input name="arca_key_path" type="text" style="flex:1" class="mono">
+                <button type="button" id="btn-arca-key" class="btn btn-flat">Buscar…</button>
+              </div>
+            </label>
+            <div class="toolbar">
+              <button type="button" id="btn-arca-csr" class="btn btn-flat">Generar clave y pedido (CSR)</button>
+              <button type="button" id="btn-arca-probar" class="btn">Probar conexión</button>
+              <button type="button" id="btn-arca-pendientes" class="btn btn-flat">Reintentar pendientes</button>
+            </div>
+            <div id="arca-estado" class="estado-info"></div>
+          </div>
+
           <div class="panel config-card">
             <h2>Sistema</h2>
             <dl class="info-list" id="info-sistema"></dl>
@@ -790,6 +828,8 @@
       </div>
       <footer class="modal-footer">
         <button class="btn btn-flat" data-cerrar="modal-venta">Cerrar</button>
+        <button class="btn" id="btn-reimprimir-venta">Reimprimir</button>
+        <button class="btn" id="btn-reintentar-factura" hidden>Reintentar factura</button>
         <button class="btn btn-danger" id="btn-anular-venta">Anular venta</button>
       </footer>
     </div>

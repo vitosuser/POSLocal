@@ -85,6 +85,18 @@ function programarBackupDiario () {
   }, 60 * 1000)
 }
 
+// Reintenta los comprobantes que quedaron pendientes (sin conexion con ARCA).
+function programarFacturasPendientes (facturador) {
+  const correr = () => {
+    try {
+      if (store.obtenerSettings(db).arca_habilitado !== '1') return
+      facturador.procesarPendientes().catch(() => {})
+    } catch (_) {}
+  }
+  setTimeout(correr, 5 * 1000)
+  setInterval(correr, 2 * 60 * 1000)
+}
+
 function backupAlCerrar () {
   try {
     db.exec('SELECT 1')
@@ -103,7 +115,10 @@ app.whenReady().then(() => {
 
   // expone db para que ipc.js y demas lo usen
   const { registrarIpc } = require('./ipc.js')
-  registrarIpc({ db, app })
+  const { Facturador } = require('./arca/facturador.js')
+  const facturador = new Facturador(db)
+  registrarIpc({ db, app, facturador })
+  programarFacturasPendientes(facturador)
 
   crearVentana()
   programarBackupDiario()
