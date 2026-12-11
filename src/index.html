@@ -1003,8 +1003,11 @@
       </header>
       <div class="modal-body">
         <div class="co-ia">
-          <button type="button" id="btn-leer-factura" class="btn btn-primary">📷 Leer factura con IA</button>
-          <div id="co-ia-estado" class="hint">Elegí la foto o el PDF de la factura: los productos se cargan solos y la factura queda guardada con la compra.</div>
+          <div class="co-ia-botones">
+            <button type="button" id="btn-leer-factura" class="btn btn-primary">📷 Leer factura con IA</button>
+            <button type="button" id="btn-agregar-hojas" class="btn oculto" title="Leer más hojas y sumarlas a esta compra">+ Agregar hojas</button>
+          </div>
+          <div id="co-ia-estado" class="hint">Elegí las fotos o el PDF de la factura (si son varias hojas, marcalas todas juntas): los productos se cargan solos y las hojas quedan guardadas con la compra.</div>
         </div>
         <div id="co-factura-info" class="estado-info oculto"></div>
         <div class="campo-4">
@@ -1072,7 +1075,7 @@
         <div id="dc-factura" class="estado-info" style="margin-top:10px"></div>
         <div class="toolbar" style="margin-top:6px">
           <button type="button" id="btn-ver-factura" class="btn">Ver factura</button>
-          <button type="button" id="btn-adjuntar-factura" class="btn btn-flat">Adjuntar / reemplazar factura</button>
+          <button type="button" id="btn-adjuntar-factura" class="btn btn-flat">+ Agregar hojas de factura</button>
         </div>
       </div>
       <footer class="modal-footer">

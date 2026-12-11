@@ -551,7 +551,7 @@ function listarCompras (db, { desde, hasta, proveedor_id, soloSinFactura = false
   if (proveedor_id !== undefined && proveedor_id !== null && proveedor_id !== '') {
     conds.push(`c.proveedor_id = ?`); params.push(Number(proveedor_id))
   }
-  if (soloSinFactura) { conds.push(`c.factura_archivo = ''`) }
+  if (soloSinFactura) { conds.push(`NOT EXISTS (SELECT 1 FROM compras_archivos a WHERE a.compra_id = c.id)`) }
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : ''
   const compras = db.prepare(
     `SELECT c.*, p.nombre AS proveedor_nombre FROM compras c
@@ -582,6 +582,20 @@ function adjuntarItemsCompra (db, compras) {
     porCompra.get(it.compra_id).push(it)
   }
   for (const c of compras) c.items = porCompra.get(c.id) || []
+  // hojas de factura (una compra puede tener varias); factura_* queda como la primera
+  const archivos = db.prepare(`SELECT * FROM compras_archivos WHERE compra_id IN (${placeholders}) ORDER BY id`).all(...ids)
+  const archPorCompra = new Map()
+  for (const a of archivos) {
+    if (!archPorCompra.has(a.compra_id)) archPorCompra.set(a.compra_id, [])
+    archPorCompra.get(a.compra_id).push(a)
+  }
+  for (const c of compras) {
+    c.archivos = archPorCompra.get(c.id) || []
+    const primero = c.archivos[0]
+    c.factura_archivo = primero ? primero.archivo : ''
+    c.factura_nombre = primero ? primero.nombre : ''
+    c.factura_mime = primero ? primero.mime : ''
+  }
 }
 
 function fechaCompraValida (v, defecto) {
@@ -888,16 +902,17 @@ function estadisticasCompras (db, { desde, hasta, proveedor_id } = {}) {
 function eliminarCompra (db, id) {
   const compra = db.prepare('SELECT * FROM compras WHERE id = ?').get(Number(id))
   if (!compra) throw new Error('Compra no encontrada')
+  const rutas = db.prepare('SELECT archivo FROM compras_archivos WHERE compra_id = ?').all(compra.id).map(a => a.archivo)
+  if (compra.factura_archivo) rutas.push(compra.factura_archivo) // columna vieja (antes de v10)
   transaccion(db, () => {
     if (Number(compra.stock_aplicado) === 1) revertirStockCompra(db, compra, 'Compra eliminada')
+    db.prepare('DELETE FROM compras_archivos WHERE compra_id = ?').run(compra.id)
     db.prepare('DELETE FROM compras_items WHERE compra_id = ?').run(compra.id)
     db.prepare('DELETE FROM compras WHERE id = ?').run(compra.id)
   })
-  if (compra.factura_archivo) {
-    try {
-      const fs = require('fs')
-      if (fs.existsSync(compra.factura_archivo)) fs.unlinkSync(compra.factura_archivo)
-    } catch (_) {}
+  const fs = require('fs')
+  for (const r of new Set(rutas)) {
+    try { if (r && fs.existsSync(r)) fs.unlinkSync(r) } catch (_) {}
   }
   return { ok: true }
 }

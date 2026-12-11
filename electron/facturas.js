@@ -33,6 +33,7 @@ function nombreSeguro (s) {
   return sinAcentos.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'factura'
 }
 
+// Agrega una hoja de factura a la compra (una compra puede tener varias).
 function adjuntarFactura (db, compraId, origen) {
   const compra = db.prepare('SELECT * FROM compras WHERE id = ?').get(Number(compraId))
   if (!compra) throw new Error('Compra no encontrada')
@@ -53,18 +54,38 @@ function adjuntarFactura (db, compraId, origen) {
   const d = new Date()
   const p = (n) => String(n).padStart(2, '0')
   const ts = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
-  const destino = path.join(carpeta, `compra-${compra.id}-${ts}-${nombreSeguro(origen)}`)
+  // el numero evita que dos hojas elegidas en el mismo segundo se pisen
+  const n = Number(db.prepare('SELECT COUNT(*) AS n FROM compras_archivos WHERE compra_id = ?').get(compra.id).n) + 1
+  let destino = path.join(carpeta, `compra-${compra.id}-${ts}-${n}-${nombreSeguro(origen)}`)
+  for (let i = 2; fs.existsSync(destino); i++) {
+    destino = path.join(carpeta, `compra-${compra.id}-${ts}-${n}_${i}-${nombreSeguro(origen)}`)
+  }
   fs.copyFileSync(origen, destino)
 
-  if (compra.factura_archivo && compra.factura_archivo !== destino) {
-    try { if (fs.existsSync(compra.factura_archivo)) fs.unlinkSync(compra.factura_archivo) } catch (_) {}
-  }
-
   const { isoLocal } = require('./db.js')
-  db.prepare(`UPDATE compras SET factura_archivo=?, factura_nombre=?, factura_mime=?, actualizado_en=? WHERE id=?`)
-    .run(destino, path.basename(String(origen)), mime, isoLocal(), compra.id)
+  db.prepare('INSERT INTO compras_archivos (compra_id, archivo, nombre, mime) VALUES (?,?,?,?)')
+    .run(compra.id, destino, path.basename(String(origen)), mime)
+  db.prepare('UPDATE compras SET actualizado_en=? WHERE id=?').run(isoLocal(), compra.id)
 
-  return db.prepare('SELECT * FROM compras WHERE id = ?').get(compra.id)
+  return require('./store.js').obtenerCompra(db, compra.id)
 }
 
-module.exports = { adjuntarFactura, carpetaFacturas, FACTURA_MAX_BYTES, FACTURA_MIMES }
+function obtenerArchivo (db, archivoId) {
+  const a = db.prepare('SELECT * FROM compras_archivos WHERE id = ?').get(Number(archivoId))
+  if (!a) throw new Error('Hoja de factura no encontrada')
+  return a
+}
+
+function borrarCopia (ruta) {
+  try { if (ruta && fs.existsSync(ruta)) fs.unlinkSync(ruta) } catch (_) {}
+}
+
+// Quita una hoja de la compra y borra su copia
+function quitarArchivo (db, archivoId) {
+  const a = obtenerArchivo(db, archivoId)
+  db.prepare('DELETE FROM compras_archivos WHERE id = ?').run(a.id)
+  borrarCopia(a.archivo)
+  return require('./store.js').obtenerCompra(db, a.compra_id)
+}
+
+module.exports = { adjuntarFactura, quitarArchivo, obtenerArchivo, borrarCopia, carpetaFacturas, FACTURA_MAX_BYTES, FACTURA_MIMES }

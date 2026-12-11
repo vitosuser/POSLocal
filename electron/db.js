@@ -165,6 +165,21 @@ const MIGRATIONS = [
   ALTER TABLE compras ADD COLUMN factura_numero TEXT NOT NULL DEFAULT '';
   ALTER TABLE compras ADD COLUMN stock_aplicado INTEGER NOT NULL DEFAULT 0;  -- 1 = sumo stock y actualizo costos
   ALTER TABLE compras_items ADD COLUMN costo_anterior INTEGER NOT NULL DEFAULT 0;
+  `,
+  // ---- v10: una compra puede tener varias hojas de factura ----
+  `
+  CREATE TABLE IF NOT EXISTS compras_archivos (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    compra_id  INTEGER NOT NULL REFERENCES compras(id) ON DELETE CASCADE,
+    archivo    TEXT NOT NULL,                  -- ruta de la copia en la carpeta de facturas
+    nombre     TEXT NOT NULL DEFAULT '',       -- nombre original
+    mime       TEXT NOT NULL DEFAULT '',
+    creado_en  TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_compras_archivos_compra ON compras_archivos(compra_id);
+  INSERT INTO compras_archivos (compra_id, archivo, nombre, mime, creado_en)
+    SELECT id, factura_archivo, factura_nombre, factura_mime, actualizado_en FROM compras WHERE factura_archivo <> '';
+  UPDATE compras SET factura_archivo = '', factura_nombre = '', factura_mime = '' WHERE factura_archivo <> '';
   `
 ]
 

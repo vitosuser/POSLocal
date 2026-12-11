@@ -74,23 +74,40 @@ function textoCatalogo (catalogo, categorias) {
     'Pasá la factura adjunta a datos según el esquema.'
 }
 
-function armarPedido ({ modelo, archivo, catalogo, categorias }) {
+const MAX_HOJAS = 10
+
+function bloqueArchivo (archivo) {
   if (!archivo || !archivo.data || !archivo.mime) throw new Error('Falta el archivo de la factura')
-  const bloque = archivo.mime === 'application/pdf'
+  return archivo.mime === 'application/pdf'
     ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: archivo.data } }
     : { type: 'image', source: { type: 'base64', media_type: archivo.mime, data: archivo.data } }
+}
+
+// archivos: las hojas de UNA factura, en orden (tambien acepta archivo suelto)
+function armarPedido ({ modelo, archivo, archivos, catalogo, categorias }) {
+  const hojas = (Array.isArray(archivos) && archivos.length ? archivos : [archivo]).filter(Boolean)
+  if (!hojas.length) throw new Error('Falta el archivo de la factura')
+  if (hojas.length > MAX_HOJAS) throw new Error(`Elegí como máximo ${MAX_HOJAS} hojas por lectura`)
+  const content = []
+  hojas.forEach((h, i) => {
+    if (hojas.length > 1) content.push({ type: 'text', text: `Hoja ${i + 1} de ${hojas.length}:` })
+    content.push(bloqueArchivo(h))
+  })
+  const varias = hojas.length > 1
+    ? `Las ${hojas.length} hojas adjuntas son partes de la MISMA compra (una factura larga o varias facturas del mismo pedido). ` +
+      'Uní todos los renglones en una sola lista, sin repetir los que aparezcan en dos hojas (por ejemplo un "transporte" o una hoja fotografiada dos veces). ' +
+      'El total es el total final a pagar: si hay varias facturas, la suma de sus totales; si es una sola factura con varias hojas, el que figura al final.\n\n'
+    : ''
+  content.push({ type: 'text', text: varias + textoCatalogo(catalogo, categorias) })
   return {
     model: modelo || MODELO_DEFECTO,
-    max_tokens: 16000,
+    max_tokens: 32000,
     system: SISTEMA,
     output_config: {
       effort: 'medium',
       format: { type: 'json_schema', schema: ESQUEMA }
     },
-    messages: [{
-      role: 'user',
-      content: [bloque, { type: 'text', text: textoCatalogo(catalogo, categorias) }]
-    }]
+    messages: [{ role: 'user', content }]
   }
 }
 
@@ -110,12 +127,15 @@ function mensajeError (e, Anthropic) {
   return msg || 'Error desconocido al leer la factura'
 }
 
-async function leerFactura ({ client, modelo, archivo, catalogo, categorias }) {
+async function leerFactura ({ client, modelo, archivo, archivos, catalogo, categorias }) {
   if (!client) throw new Error('Falta el cliente de la API')
-  const pedido = armarPedido({ modelo, archivo, catalogo, categorias })
-  const resp = await client.messages.create(pedido)
+  const pedido = armarPedido({ modelo, archivo, archivos, catalogo, categorias })
+  // con varias hojas la respuesta puede ser larga: se usa streaming para no cortar por tiempo
+  const resp = client.messages.stream
+    ? await client.messages.stream(pedido).finalMessage()
+    : await client.messages.create(pedido)
   if (resp.stop_reason === 'refusal') throw new Error('Claude no pudo procesar esta imagen. Probá con otra foto.')
-  if (resp.stop_reason === 'max_tokens') throw new Error('La factura es demasiado larga para leerla de una vez. Probá sacando una foto por página.')
+  if (resp.stop_reason === 'max_tokens') throw new Error('La factura es demasiado larga para leerla de una vez. Leé las hojas en dos tandas con "Agregar hojas".')
   const texto = (resp.content || []).filter(b => b.type === 'text').map(b => b.text).join('')
   let datos
   try { datos = JSON.parse(texto) } catch (_) {
@@ -152,5 +172,5 @@ function calcularRenglon (r, preciosConIva) {
 
 module.exports = {
   leerFactura, armarPedido, calcularRenglon, mensajeError,
-  ESQUEMA, MODELOS, MODELO_DEFECTO
+  ESQUEMA, MODELOS, MODELO_DEFECTO, MAX_HOJAS
 }

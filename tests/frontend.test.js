@@ -562,7 +562,7 @@ test('leer factura con IA arma la revision por colores y guarda stock, precios y
     await new Promise(r => setTimeout(r, 50))
     assert.ok(enviado, 'se guardo la compra')
     assert.equal(enviado.aplicar_stock, true)
-    assert.equal(enviado.factura_token, 'tok-1')
+    assert.deepEqual(enviado.factura_tokens, ['tok-1'])
     assert.equal(enviado.factura_total, 93000)
     assert.equal(enviado.proveedor_id, 7)
     const [det, croq, oreo] = enviado.items
@@ -571,6 +571,108 @@ test('leer factura con IA arma la revision por colores y guarda stock, precios y
     assert.equal(croq.cantidad, 6)
     assert.equal(oreo.codigo, '7791234567890')
     assert.deepEqual(oreo.nuevo, { nombre: 'Galletitas Oreo 118 g', marca: 'Oreo', categoria: 'Golosinas', precio: 2800 })
+    assert.deepEqual(errors, [])
+  } finally { dom.window.close() }
+})
+
+test('agregar hojas suma renglones, tokens y el total de otra factura del pedido', async () => {
+  const { dom, document, kw, api, errors } = await cargarApp()
+  try {
+    kw.eval('App').settings.ia_api_key_configurada = '1'
+    api.proveedores.listar = async () => ({ ok: true, datos: [{ id: 7, nombre: 'Distribuidora Sur' }] })
+    await kw.abrirModalCompra()
+    assert.ok(document.querySelector('#btn-agregar-hojas').classList.contains('oculto'), 'sin lectura no se ofrece agregar')
+    document.querySelector('#btn-leer-factura').click()
+    await new Promise(r => setTimeout(r, 80))
+    assert.ok(!document.querySelector('#btn-agregar-hojas').classList.contains('oculto'))
+
+    const SEGUNDA = {
+      token: 'tok-2', archivo_nombre: 'hoja2.jpg', hojas: 2,
+      cabecera: { ...LECTURA.cabecera, numero: '0003-00001235', total: 4000 },
+      renglones: [{ descripcion: 'LAVANDINA 1L' }],
+      filas: [{ estado: 'vinculado', clave: 'c:l1', descripcion: 'LAVANDINA 1L', cantidad_factura: 2, costo_bulto: 2000, unidades_por_bulto: 1, costo_unitario: 2000, margen: 1.2, precio_sugerido: 2400, producto: PRODUCTOS[1], nuevo: null }]
+    }
+    api.compras.leerFactura = async () => ({ ok: true, datos: SEGUNDA })
+    document.querySelector('#btn-agregar-hojas').click()
+    await new Promise(r => setTimeout(r, 80))
+    assert.equal(document.querySelectorAll('#co-items-body tr').length, 4, 'se suman los renglones de las hojas nuevas')
+    assert.equal(document.querySelector('#co-factura-total').value, '970', 'otra factura del pedido: se suman los totales')
+    assert.match(document.querySelector('#co-ia-estado').textContent, /3 hojas/)
+
+    let enviado = null
+    api.compras.guardar = async (c) => { enviado = JSON.parse(JSON.stringify(c)); return { ok: true, datos: { id: 9 } } }
+    // el producto nuevo necesita precio: ya viene sugerido
+    document.querySelector('#btn-guardar-compra').click()
+    await new Promise(r => setTimeout(r, 50))
+    assert.ok(enviado, 'se guardo la compra')
+    assert.deepEqual(enviado.factura_tokens, ['tok-1', 'tok-2'])
+    assert.equal(enviado.items.length, 4)
+
+    // leer de nuevo (no agregar) reemplaza todo lo leido
+    await kw.abrirModalCompra()
+    api.compras.leerFactura = async () => ({ ok: true, datos: LECTURA })
+    document.querySelector('#btn-leer-factura').click()
+    await new Promise(r => setTimeout(r, 80))
+    document.querySelector('#btn-leer-factura').click()
+    await new Promise(r => setTimeout(r, 80))
+    assert.equal(document.querySelectorAll('#co-items-body tr').length, 3)
+    assert.deepEqual(errors, [])
+  } finally { dom.window.close() }
+})
+
+test('la lista de compras permite editar y eliminar cada compra', async () => {
+  const { dom, document, kw, api, errors } = await cargarApp()
+  try {
+    const COMPRA = {
+      id: 12, fecha: '2026-12-01 12:00:00', proveedor_id: 7, proveedor_nombre: 'Distribuidora Sur', total: 3000, nota: '',
+      factura_numero: '0003-1', factura_total: 3000, stock_aplicado: 1, factura_archivo: '/f/a.jpg', factura_nombre: 'a.jpg',
+      archivos: [{ id: 1, nombre: 'a.jpg', archivo: '/f/a.jpg' }, { id: 2, nombre: 'b.jpg', archivo: '/f/b.jpg' }],
+      items: [{ codigo_barras: '7790002', nombre: 'Detergente 1L', cantidad: 2, costo_unitario: 1500, total_linea: 3000, costo_anterior: 1500 }]
+    }
+    let listas = 0
+    api.compras.listar = async () => { listas++; return { ok: true, datos: [COMPRA] } }
+    api.compras.obtener = async () => ({ ok: true, datos: COMPRA })
+    api.proveedores.listar = async () => ({ ok: true, datos: [{ id: 7, nombre: 'Distribuidora Sur' }] })
+    document.querySelector('.nav-item[data-seccion="reposicion"]').dispatchEvent(new kw.MouseEvent('click', { bubbles: true }))
+    await new Promise(r => setTimeout(r, 100))
+    const fila = document.querySelector('#compras-body tr')
+    assert.match(fila.textContent, /2 hojas/)
+
+    // editar abre el formulario con los datos de la compra
+    fila.querySelector('[data-accion="editar"]').click()
+    await new Promise(r => setTimeout(r, 60))
+    assert.ok(!document.querySelector('#modal-compra').classList.contains('oculto'))
+    assert.equal(document.querySelector('#compra-modal-titulo').textContent, 'Editar compra N° 12')
+    assert.equal(document.querySelectorAll('#co-items-body tr').length, 1)
+    assert.match(document.querySelector('#co-ia-estado').textContent, /ya tiene 2 hojas/)
+    let enviado = null
+    api.compras.guardar = async (c) => { enviado = JSON.parse(JSON.stringify(c)); return { ok: true, datos: { id: 12 } } }
+    document.querySelector('#btn-guardar-compra').click()
+    await new Promise(r => setTimeout(r, 50))
+    assert.equal(enviado.id, 12, 'guarda sobre la misma compra')
+
+    // eliminar pide confirmacion y avisa que descuenta stock
+    let eliminada = null
+    api.compras.eliminar = async (id) => { eliminada = id; return { ok: true, datos: { ok: true } } }
+    const antes = listas
+    document.querySelector('#compras-body tr [data-accion="eliminar"]').click()
+    await new Promise(r => setTimeout(r, 30))
+    assert.match(document.querySelector('#confirmar-msg').textContent, /stock que sumó se va a descontar/)
+    assert.match(document.querySelector('#confirmar-msg').textContent, /2 hojas/)
+    document.querySelector('#btn-confirmar-si').dispatchEvent(new kw.MouseEvent('click', { bubbles: true }))
+    await new Promise(r => setTimeout(r, 50))
+    assert.equal(eliminada, 12)
+    assert.ok(listas > antes, 'refresca la lista')
+
+    // el detalle lista cada hoja con su boton
+    let vista = null
+    api.compras.verArchivo = async (id) => { vista = id; return { ok: true, datos: { ok: true } } }
+    await kw.verCompra(12)
+    const hojas = document.querySelectorAll('#dc-factura .dc-hojas li')
+    assert.equal(hojas.length, 2)
+    hojas[1].querySelector('[data-accion="ver-hoja"]').click()
+    await new Promise(r => setTimeout(r, 20))
+    assert.equal(vista, 2)
     assert.deepEqual(errors, [])
   } finally { dom.window.close() }
 })

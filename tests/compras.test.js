@@ -108,13 +108,26 @@ test('adjuntar factura copia el archivo y valida formato', () => {
   assert.equal(conFac.factura_mime, 'application/pdf')
   assert.equal(fs.readFileSync(conFac.factura_archivo, 'utf8'), '%PDF-falso')
 
-  // reemplazar borra el archivo anterior
+  // una compra puede tener varias hojas: agregar no borra las anteriores
   const anterior = conFac.factura_archivo
   const origen2 = path.join(dir, 'otra.png')
   fs.writeFileSync(origen2, 'PNG-falso')
   const conFac2 = facturas.adjuntarFactura(db, c.id, origen2)
-  assert.ok(!fs.existsSync(anterior), 'reemplazar elimina el archivo viejo')
-  assert.equal(conFac2.factura_mime, 'image/png')
+  assert.ok(fs.existsSync(anterior), 'la primera hoja sigue guardada')
+  assert.equal(conFac2.archivos.length, 2)
+  assert.equal(conFac2.archivos[1].mime, 'image/png')
+  assert.equal(conFac2.factura_archivo, anterior, 'factura_archivo es la primera hoja')
+  // la misma foto dos veces no pisa la copia
+  const conFac3 = facturas.adjuntarFactura(db, c.id, origen2)
+  assert.equal(new Set(conFac3.archivos.map(a => a.archivo)).size, 3)
+  assert.equal(store.listarCompras(db, { soloSinFactura: true }).length, 0)
+
+  // quitar una hoja borra solo esa copia
+  const quitada = conFac3.archivos[2]
+  const sinUna = facturas.quitarArchivo(db, quitada.id)
+  assert.equal(sinUna.archivos.length, 2)
+  assert.ok(!fs.existsSync(quitada.archivo))
+  assert.throws(() => facturas.quitarArchivo(db, quitada.id), /no encontrada/)
 
   // formato no admitido y archivo inexistente
   const malo = path.join(dir, 'nota.txt')
@@ -123,10 +136,11 @@ test('adjuntar factura copia el archivo y valida formato', () => {
   assert.throws(() => facturas.adjuntarFactura(db, c.id, path.join(dir, 'noexiste.pdf')), /no existe/)
   assert.throws(() => facturas.adjuntarFactura(db, 9999, origen), /Compra no encontrada/)
 
-  // eliminar compra borra la factura
-  const arch = conFac2.factura_archivo
+  // eliminar compra borra todas sus hojas
+  const rutas = sinUna.archivos.map(a => a.archivo)
   store.eliminarCompra(db, c.id)
-  assert.ok(!fs.existsSync(arch))
+  for (const r of rutas) assert.ok(!fs.existsSync(r))
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM compras_archivos').get().n, 0)
   db.close()
 })
 
@@ -152,4 +166,22 @@ test('backup incluye la carpeta de facturas', () => {
   assert.ok(r.facturas, 'el backup informa la copia de facturas')
   assert.ok(fs.existsSync(path.join(r.facturas, 'f1.pdf')))
   db.close()
+})
+
+test('migración v10 pasa la factura de las compras viejas a la tabla de hojas', () => {
+  const dir = tempDir()
+  const { db, prov } = base(dir)
+  const c = store.guardarCompra(db, { proveedor_id: prov.id, items: [{ codigo: 'a1', cantidad: 1, costo_unitario: 100 }] })
+  // simula una base anterior a v10: factura en la columna vieja y sin la tabla nueva
+  db.exec('DROP TABLE compras_archivos')
+  db.prepare("UPDATE compras SET factura_archivo='/x/f.pdf', factura_nombre='f.pdf', factura_mime='application/pdf' WHERE id=?").run(c.id)
+  db.exec('PRAGMA user_version = 9')
+  db.close()
+  const db2 = openDb(dir)
+  const migrada = store.obtenerCompra(db2, c.id)
+  assert.equal(migrada.archivos.length, 1)
+  assert.equal(migrada.factura_archivo, '/x/f.pdf')
+  assert.equal(migrada.factura_nombre, 'f.pdf')
+  assert.equal(db2.prepare('SELECT factura_archivo FROM compras WHERE id=?').get(c.id).factura_archivo, '', 'la columna vieja queda vacía')
+  db2.close()
 })

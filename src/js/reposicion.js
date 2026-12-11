@@ -6,7 +6,8 @@ let compraAplicadaPrevia = false
 // renglones de la compra en edicion (manuales o leidos de la factura)
 let coFilas = []
 let coUid = 0
-// ultima factura leida con IA: { token, archivo_nombre, cabecera, renglones }
+// factura leida con IA (todas las hojas leidas para esta compra):
+// { tokens, archivo_nombre, hojas, cabecera, renglones, filas }
 let coLectura = null
 
 function initReposicion () {
@@ -30,7 +31,9 @@ function initReposicion () {
   const btnAdjuntar = $('#btn-adjuntar-factura')
   if (btnAdjuntar) btnAdjuntar.addEventListener('click', adjuntarFacturaActual)
   const btnLeer = $('#btn-leer-factura')
-  if (btnLeer) btnLeer.addEventListener('click', leerFacturaIa)
+  if (btnLeer) btnLeer.addEventListener('click', () => leerFacturaIa(false))
+  const btnHojas = $('#btn-agregar-hojas')
+  if (btnHojas) btnHojas.addEventListener('click', () => leerFacturaIa(true))
   const selProv = $('#co-proveedor')
   if (selProv) selProv.addEventListener('change', recruzarConProveedor)
   const totalFac = $('#co-factura-total')
@@ -119,8 +122,9 @@ function renderCompras (compras) {
 
   for (const c of compras) {
     const tr = document.createElement('tr')
+    const hojas = (c.archivos || []).length
     const fac = c.factura_archivo
-      ? `<span class="estado-chip completada">✓ ${esc(c.factura_numero || c.factura_nombre || 'Factura')}</span>`
+      ? `<span class="estado-chip completada">✓ ${esc(c.factura_numero || c.factura_nombre || 'Factura')}${hojas > 1 ? ` · ${hojas} hojas` : ''}</span>`
       : '<span class="badge ambar">Sin factura</span>'
     const stock = Number(c.stock_aplicado) === 1 ? ' <span class="badge" title="Sumó stock y actualizó costos">Stock ✓</span>' : ''
     tr.innerHTML = `
@@ -130,8 +134,14 @@ function renderCompras (compras) {
       <td class="num">${(c.items || []).length}</td>
       <td class="num"><strong>${fmtMoneda(c.total)}</strong></td>
       <td>${fac}${stock}</td>
-      <td class="acciones"><button type="button" class="btn btn-small">Ver</button></td>`
-    tr.querySelector('button').addEventListener('click', () => verCompra(c.id))
+      <td class="acciones">
+        <button type="button" class="btn btn-small" data-accion="ver">Ver</button>
+        <button type="button" class="btn btn-small" data-accion="editar">Editar</button>
+        <button type="button" class="btn btn-small btn-danger" data-accion="eliminar" title="Eliminar compra">✕</button>
+      </td>`
+    tr.querySelector('[data-accion="ver"]').addEventListener('click', () => verCompra(c.id))
+    tr.querySelector('[data-accion="editar"]').addEventListener('click', () => editarCompra(c.id))
+    tr.querySelector('[data-accion="eliminar"]').addEventListener('click', () => eliminarCompra(c))
     body.appendChild(tr)
   }
 
@@ -522,43 +532,67 @@ function proveedorParecido (nombreFactura) {
   return mejorPuntaje > 0 ? mejor : null
 }
 
-async function leerFacturaIa () {
+// agregar = true suma las hojas nuevas a lo ya leido; si no, reemplaza la lectura anterior
+async function leerFacturaIa (agregar) {
   if ((App.settings || {}).ia_api_key_configurada !== '1') {
     const ir = await confirmar('Todavía no cargaste la clave de API de Claude. ¿Ir a Configuración para cargarla?')
     if (ir) { modalCerrar('modal-compra'); mostrarSeccion('configuracion'); setTimeout(() => { const c = $('#ia-clave'); if (c) c.focus() }, 50) }
     return
   }
+  const sumar = !!(agregar && coLectura)
   const btn = $('#btn-leer-factura')
+  const btnHojas = $('#btn-agregar-hojas')
   const estado = $('#co-ia-estado')
   btn.disabled = true
-  estado.innerHTML = '⏳ Leyendo la factura… puede tardar unos segundos.'
+  if (btnHojas) btnHojas.disabled = true
+  estado.innerHTML = '⏳ Leyendo la factura… puede tardar unos segundos (más si son varias hojas).'
   let r
   try {
     r = await window.api.compras.leerFactura({ proveedor_id: Number(($('#co-proveedor') || {}).value) || null })
   } finally {
     btn.disabled = false
+    if (btnHojas) btnHojas.disabled = false
   }
   if (!r.ok) {
     estado.innerHTML = `<span class="badge rojo">No se pudo leer</span> ${esc(r.error)}`
     toast(r.error, 'error')
     return
   }
-  if (r.datos.cancelado) { estado.textContent = 'Elegí la foto o el PDF de la factura.'; return }
-  coLectura = r.datos
-  const cab = coLectura.cabecera
-  if (/^\d{4}-\d{2}-\d{2}$/.test(cab.fecha || '')) $('#co-fecha').value = cab.fecha
-  if (cab.numero) $('#co-factura-numero').value = cab.numero
-  if (cab.total > 0) $('#co-factura-total').value = aPesos(cab.total)
+  if (r.datos.cancelado) { if (!coLectura) estado.textContent = 'Elegí las fotos o el PDF de la factura.'; else pintarEstadoLectura(); return }
+  const leida = r.datos
+  const cab = leida.cabecera
+  const hojasLeidas = Number(leida.hojas) || 1
 
-  // reemplaza lo leido de una factura anterior; conserva lo cargado a mano
-  coFilas = coFilas.filter(f => !f.clave).concat(coLectura.filas.map(filaDeLectura))
-  const nuevos = coLectura.filas.filter(f => f.estado === 'nuevo').length
-  estado.innerHTML = `✓ <strong>${esc(coLectura.archivo_nombre)}</strong>: ${coLectura.filas.length} renglones` +
-    (nuevos ? `, ${nuevos} producto${nuevos > 1 ? 's' : ''} nuevo${nuevos > 1 ? 's' : ''}` : '') +
-    '. Revisá cada renglón antes de guardar.'
+  if (sumar) {
+    // hojas que faltaban: se suman renglones y el total pasa a ser la suma si la factura nueva trae el suyo
+    coLectura.tokens.push(leida.token)
+    coLectura.hojas += hojasLeidas
+    coLectura.archivo_nombre += ', ' + leida.archivo_nombre
+    coLectura.renglones = coLectura.renglones.concat(leida.renglones)
+    coLectura.filas = coLectura.filas.concat(leida.filas)
+    coFilas = coFilas.concat(leida.filas.map(filaDeLectura))
+    if (!coLectura.cabecera.proveedor && cab.proveedor) coLectura.cabecera.proveedor = cab.proveedor
+    if (cab.observaciones) coLectura.cabecera.observaciones = [coLectura.cabecera.observaciones, cab.observaciones].filter(Boolean).join(' · ')
+    if (cab.numero && !$('#co-factura-numero').value) $('#co-factura-numero').value = cab.numero
+    if (cab.total > 0) {
+      const mismoNumero = cab.numero && cab.numero === coLectura.cabecera.numero
+      // misma factura: el total de la ultima hoja es el final; otra factura del pedido: se suma
+      const total = mismoNumero ? cab.total : aCentavos($('#co-factura-total').value || 0) + cab.total
+      $('#co-factura-total').value = aPesos(total)
+    }
+  } else {
+    coLectura = { ...leida, tokens: [leida.token], hojas: hojasLeidas }
+    delete coLectura.token
+    if (/^\d{4}-\d{2}-\d{2}$/.test(cab.fecha || '')) $('#co-fecha').value = cab.fecha
+    if (cab.numero) $('#co-factura-numero').value = cab.numero
+    if (cab.total > 0) $('#co-factura-total').value = aPesos(cab.total)
+    // reemplaza lo leido de una factura anterior; conserva lo cargado a mano
+    coFilas = coFilas.filter(f => !f.clave).concat(leida.filas.map(filaDeLectura))
+  }
+  pintarEstadoLectura(sumar ? leida.filas.length : null)
 
   // proveedor: si la factura es de uno conocido se elige solo; si no, se ofrece crearlo
-  const prov = proveedorParecido(cab.proveedor)
+  const prov = proveedorParecido(coLectura.cabecera.proveedor)
   const sel = $('#co-proveedor')
   if (prov && String(prov.id) !== sel.value) {
     sel.value = String(prov.id)
@@ -566,6 +600,20 @@ async function leerFacturaIa () {
   }
   pintarInfoFactura(prov)
   renderCoItems()
+}
+
+function pintarEstadoLectura (agregados) {
+  const estado = $('#co-ia-estado')
+  const btnHojas = $('#btn-agregar-hojas')
+  if (btnHojas) btnHojas.classList.toggle('oculto', !coLectura)
+  if (!coLectura || !estado) return
+  const filas = coLectura.filas
+  const nuevos = filas.filter(f => f.estado === 'nuevo').length
+  const hojas = coLectura.hojas > 1 ? ` (${coLectura.hojas} hojas)` : ''
+  estado.innerHTML = `✓ <strong>${esc(coLectura.archivo_nombre)}</strong>${hojas}: ${filas.length} renglones` +
+    (agregados !== null && agregados !== undefined ? ` (se sumaron ${agregados})` : '') +
+    (nuevos ? `, ${nuevos} producto${nuevos > 1 ? 's' : ''} nuevo${nuevos > 1 ? 's' : ''}` : '') +
+    '. Revisá cada renglón antes de guardar. ¿Faltó una hoja? Tocá “+ Agregar hojas”.'
 }
 
 function pintarInfoFactura (prov) {
@@ -620,7 +668,12 @@ async function abrirModalCompra (compra) {
   coFilas = []
   const info = $('#co-factura-info')
   if (info) { info.classList.add('oculto'); info.innerHTML = '' }
-  $('#co-ia-estado').textContent = 'Elegí la foto o el PDF de la factura: los productos se cargan solos y la factura queda guardada con la compra.'
+  const btnHojas = $('#btn-agregar-hojas')
+  if (btnHojas) btnHojas.classList.add('oculto')
+  const hojasPrevias = compra ? (compra.archivos || []).length : 0
+  $('#co-ia-estado').textContent = hojasPrevias
+    ? `Esta compra ya tiene ${hojasPrevias} hoja${hojasPrevias > 1 ? 's' : ''} de factura guardada${hojasPrevias > 1 ? 's' : ''}. Si leés más hojas, se agregan.`
+    : 'Elegí las fotos o el PDF de la factura (si son varias hojas, marcalas todas juntas): los productos se cargan solos y las hojas quedan guardadas con la compra.'
   if (compra) {
     $('#co-proveedor').value = String(compra.proveedor_id)
     $('#co-fecha').value = String(compra.fecha).slice(0, 10)
@@ -691,7 +744,7 @@ async function guardarCompraForm () {
     aplicar_stock: aplicar,
     items
   }
-  if (coLectura && coLectura.token) datos.factura_token = coLectura.token
+  if (coLectura && coLectura.tokens && coLectura.tokens.length) datos.factura_tokens = coLectura.tokens.slice()
   if (compraEditando !== null) datos.id = compraEditando
   const r = await window.api.compras.guardar(datos)
   if (!r.ok) { toast(r.error, 'error'); return }
@@ -745,13 +798,41 @@ async function verCompra (id) {
 function pintarFacturaDetalle (c) {
   const box = $('#dc-factura')
   const btnVer = $('#btn-ver-factura')
-  if (c.factura_archivo) {
-    box.innerHTML = `Factura: <strong>${esc(c.factura_nombre || 'adjunta')}</strong><br><span class="mono">${esc(c.factura_archivo)}</span>`
+  const hojas = c.archivos || []
+  if (hojas.length) {
+    box.innerHTML = `Factura: <strong>${hojas.length} hoja${hojas.length > 1 ? 's' : ''}</strong>
+      <ul class="dc-hojas">${hojas.map((a, i) => `<li data-id="${a.id}">
+        <span class="nombre" title="${esc(a.archivo)}">${i + 1}. ${esc(a.nombre || 'hoja')}</span>
+        <button type="button" class="btn btn-small" data-accion="ver-hoja">Ver</button>
+        <button type="button" class="btn btn-small btn-flat" data-accion="quitar-hoja" title="Quitar esta hoja">Quitar</button>
+      </li>`).join('')}</ul>`
+    box.querySelectorAll('li').forEach(li => {
+      const id = Number(li.dataset.id)
+      li.querySelector('[data-accion="ver-hoja"]').addEventListener('click', () => verHoja(id))
+      li.querySelector('[data-accion="quitar-hoja"]').addEventListener('click', () => quitarHoja(id))
+    })
+    if (btnVer) btnVer.classList.toggle('oculto', hojas.length > 1)
     if (btnVer) btnVer.disabled = false
   } else {
     box.innerHTML = '<span class="badge ambar">Sin factura</span> Todavía no se adjuntó la factura de esta compra.'
-    if (btnVer) btnVer.disabled = true
+    if (btnVer) { btnVer.disabled = true; btnVer.classList.remove('oculto') }
   }
+}
+
+async function verHoja (archivoId) {
+  const r = await window.api.compras.verArchivo(archivoId)
+  if (!r.ok) toast(r.error, 'error')
+}
+
+async function quitarHoja (archivoId) {
+  if (!compraDetalle) return
+  if (!await confirmar('¿Quitar esta hoja de la factura? Se borra la copia guardada (la compra y su stock no cambian).', { peligro: true })) return
+  const r = await window.api.compras.quitarArchivo(archivoId)
+  if (!r.ok) { toast(r.error, 'error'); return }
+  compraDetalle = r.datos
+  pintarFacturaDetalle(compraDetalle)
+  toast('Hoja quitada')
+  buscarCompras()
 }
 
 async function adjuntarFacturaActual () {
@@ -761,7 +842,7 @@ async function adjuntarFacturaActual () {
   if (r.datos && r.datos.cancelado) return
   compraDetalle = { ...compraDetalle, ...r.datos }
   pintarFacturaDetalle(compraDetalle)
-  toast('Factura adjunta ✓')
+  toast('Hojas de factura agregadas ✓')
   buscarCompras()
 }
 
@@ -771,16 +852,29 @@ async function verFacturaActual () {
   if (!r.ok) { toast(r.error, 'error'); return }
 }
 
-async function eliminarCompraActual () {
-  if (!compraDetalle) return
-  const aplicada = Number(compraDetalle.stock_aplicado) === 1
-  const msg = `¿Eliminar la compra N° ${compraDetalle.id}? Se borrará también su factura adjunta.` +
+async function editarCompra (id) {
+  const r = await window.api.compras.obtener(id)
+  if (!r.ok) return toast(r.error, 'error')
+  if (!r.datos) return toast('Compra no encontrada', 'error')
+  abrirModalCompra(r.datos)
+}
+
+async function eliminarCompra (c) {
+  const aplicada = Number(c.stock_aplicado) === 1
+  const hojas = (c.archivos || []).length
+  const msg = `¿Eliminar la compra N° ${c.id}${c.proveedor_nombre ? ` de ${c.proveedor_nombre}` : ''} por ${fmtMoneda(c.total)}?` +
+    (hojas ? ` Se borra${hojas > 1 ? 'n' : ''} también su${hojas > 1 ? 's' : ''} ${hojas > 1 ? hojas + ' hojas' : 'hoja'} de factura.` : '') +
     (aplicada ? ' El stock que sumó se va a descontar.' : '')
-  if (!await confirmar(msg, { peligro: true })) return
-  const r = await window.api.compras.eliminar(compraDetalle.id)
-  if (!r.ok) { toast(r.error, 'error'); return }
-  toast('Compra eliminada')
-  modalCerrar('modal-detalle-compra')
+  if (!await confirmar(msg, { peligro: true })) return false
+  const r = await window.api.compras.eliminar(c.id)
+  if (!r.ok) { toast(r.error, 'error'); return false }
+  toast(`Compra N° ${c.id} eliminada`)
   if (aplicada) await cargarProductos()
   buscarCompras()
+  return true
+}
+
+async function eliminarCompraActual () {
+  if (!compraDetalle) return
+  if (await eliminarCompra(compraDetalle)) modalCerrar('modal-detalle-compra')
 }

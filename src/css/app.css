@@ -565,3 +565,9 @@ small { color: var(--muted); font-weight: 500; font-size: 11px; margin-left: 2px
 .co-tabla td.num { white-space: nowrap; }
 .co-bulto { white-space: nowrap; }
 .co-nuevo [data-campo="codigo"] { grid-column: 1 / -1; }
+.co-ia-botones { display: flex; flex-direction: column; gap: 6px; }
+.dc-hojas { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.dc-hojas li { display: flex; align-items: center; gap: 8px; }
+.dc-hojas li .nombre { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tabla-compras td.acciones { white-space: nowrap; }
+#dc-body td.num { white-space: nowrap; }

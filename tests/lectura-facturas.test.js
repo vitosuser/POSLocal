@@ -274,6 +274,33 @@ test('leerFactura con PDF usa un bloque document', async () => {
   assert.equal(client.llamadas[0].model, lector.MODELO_DEFECTO)
 })
 
+test('leerFactura con varias hojas las manda numeradas en un solo pedido y usa streaming', async () => {
+  const llamadas = []
+  const client = {
+    messages: {
+      create: async () => { throw new Error('no deberia usar create si hay stream') },
+      stream: (pedido) => { llamadas.push(pedido); return { finalMessage: async () => respuestaFalsa(FACTURA) } }
+    }
+  }
+  const r = await lector.leerFactura({
+    client,
+    archivos: [{ mime: 'image/jpeg', data: 'H1' }, { mime: 'application/pdf', data: 'H2' }, { mime: 'image/png', data: 'H3' }]
+  })
+  const content = llamadas[0].messages[0].content
+  assert.deepEqual(content.map(b => b.type), ['text', 'image', 'text', 'document', 'text', 'image', 'text'])
+  assert.equal(content[0].text, 'Hoja 1 de 3:')
+  assert.equal(content[3].source.data, 'H2')
+  assert.match(content[6].text, /MISMA compra/)
+  assert.ok(llamadas[0].max_tokens >= 32000)
+  assert.equal(r.renglones.length, 1)
+  // una sola hoja no lleva rotulos
+  const uno = lector.armarPedido({ archivos: [{ mime: 'image/png', data: 'x' }] })
+  assert.deepEqual(uno.messages[0].content.map(b => b.type), ['image', 'text'])
+  assert.doesNotMatch(uno.messages[0].content[1].text, /MISMA compra/)
+  const muchas = Array.from({ length: lector.MAX_HOJAS + 1 }, () => ({ mime: 'image/png', data: 'x' }))
+  assert.throws(() => lector.armarPedido({ archivos: muchas }), /como máximo/)
+})
+
 test('leerFactura rechaza lo que no es factura, las negativas y las respuestas cortadas', async () => {
   const archivo = { mime: 'image/png', data: 'x' }
   await assert.rejects(lector.leerFactura({ client: clienteFalso(respuestaFalsa({ ...FACTURA, es_factura: false })), archivo }), /no parece una factura/)

@@ -119,8 +119,19 @@ function registrarIpc (ctx) {
     }
     return guardada.startsWith('txt:') ? guardada.slice(4) : guardada
   }
+  // la libreria se instala con npm ci: si falta, el mensaje dice como arreglarlo
+  const cargarSdk = () => {
+    try {
+      return require('@anthropic-ai/sdk')
+    } catch (e) {
+      if (e && e.code === 'MODULE_NOT_FOUND') {
+        throw new Error('Falta instalar la librería de la IA en esta PC. Cerrá VitPos, ejecutá actualizar.bat y volvé a abrirlo.')
+      }
+      throw e
+    }
+  }
   const crearClienteIa = () => {
-    const Anthropic = require('@anthropic-ai/sdk')
+    const Anthropic = cargarSdk()
     const clave = leerClaveApi()
     try {
       return clave ? new Anthropic({ apiKey: clave }) : new Anthropic()
@@ -153,7 +164,7 @@ function registrarIpc (ctx) {
     return { configurada: false }
   }))
   ipcMain.handle('ia:probar', conOKAsync(async () => {
-    const Anthropic = require('@anthropic-ai/sdk')
+    const Anthropic = cargarSdk()
     const client = crearClienteIa()
     try {
       const m = await client.models.retrieve(modeloIa())
@@ -193,27 +204,30 @@ function registrarIpc (ctx) {
     const proveedorId = Number((opciones || {}).proveedor_id) || null
     const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null
     const elegido = await dialog.showOpenDialog(win, {
-      title: 'Elegí la foto o el PDF de la factura',
-      properties: ['openFile'],
+      title: 'Elegí las fotos o el PDF de la factura (podés marcar varias hojas)',
+      properties: ['openFile', 'multiSelections'],
       filters: [{ name: 'Facturas', extensions: ['jpg', 'jpeg', 'png', 'pdf'] }]
     })
     if (elegido.canceled || !elegido.filePaths.length) return { cancelado: true }
-    const ruta = elegido.filePaths[0]
-    const archivo = archivoParaIa(ruta)
-    const Anthropic = require('@anthropic-ai/sdk')
+    // las hojas van en el orden de sus nombres (foto1, foto2... o los numeros del celular)
+    const rutas = [...elegido.filePaths].sort((a, b) => path.basename(a).localeCompare(path.basename(b), 'es', { numeric: true }))
+    if (rutas.length > lector.MAX_HOJAS) throw new Error(`Elegí como máximo ${lector.MAX_HOJAS} hojas por vez`)
+    const archivos = rutas.map(archivoParaIa)
+    const Anthropic = cargarSdk()
     const client = crearClienteIa()
     const { productos, categorias } = store.catalogoParaLectura(db)
     let lectura
     try {
-      lectura = await lector.leerFactura({ client, modelo: modeloIa(), archivo, catalogo: productos, categorias })
+      lectura = await lector.leerFactura({ client, modelo: modeloIa(), archivos, catalogo: productos, categorias })
     } catch (e) {
       throw new Error(lector.mensajeError(e, Anthropic))
     }
     const token = crypto.randomUUID()
-    facturasLeidas.set(token, ruta)
+    facturasLeidas.set(token, rutas)
     return {
       token,
-      archivo_nombre: path.basename(ruta),
+      archivo_nombre: rutas.map(r => path.basename(r)).join(', '),
+      hojas: rutas.length,
       cabecera: {
         proveedor: lectura.proveedor, numero: lectura.numero, fecha: lectura.fecha, tipo: lectura.tipo,
         total: lectura.total_cents, precios_incluyen_iva: lectura.precios_incluyen_iva,
@@ -276,46 +290,58 @@ function registrarIpc (ctx) {
   ipcMain.handle('compras:get', conOK((id) => store.obtenerCompra(db, id)))
   ipcMain.handle('compras:save', conOK((c) => {
     const datos = { ...(c || {}) }
-    const token = datos.factura_token
+    const tokens = [].concat(datos.factura_tokens || [], datos.factura_token || []).filter(Boolean)
     delete datos.factura_token
+    delete datos.factura_tokens
     const compra = store.guardarCompra(db, datos)
-    const ruta = token ? facturasLeidas.get(token) : null
-    if (!ruta) return compra
-    facturasLeidas.delete(token)
-    try {
-      asegurarCarpetaFacturas()
-      return facturas.adjuntarFactura(db, compra.id, ruta) && store.obtenerCompra(db, compra.id)
-    } catch (e) {
-      // la compra ya quedo guardada: solo se avisa que la factura no se pudo copiar
-      return { ...compra, aviso_factura: e.message }
+    const rutas = []
+    for (const t of tokens) {
+      rutas.push(...[].concat(facturasLeidas.get(t) || []))
+      facturasLeidas.delete(t)
     }
+    if (!rutas.length) return compra
+    const errores = []
+    try { asegurarCarpetaFacturas() } catch (_) {}
+    for (const ruta of rutas) {
+      // la compra ya quedo guardada: si una hoja no se puede copiar solo se avisa
+      try { facturas.adjuntarFactura(db, compra.id, ruta) } catch (e) { errores.push(`${path.basename(ruta)}: ${e.message}`) }
+    }
+    const final = store.obtenerCompra(db, compra.id)
+    return errores.length ? { ...final, aviso_factura: errores.join(' · ') } : final
   }))
   ipcMain.handle('compras:estadisticas', conOK((f) => store.estadisticasCompras(db, f || {})))
   ipcMain.handle('compras:remove', conOK((id) => store.eliminarCompra(db, id)))
   ipcMain.handle('compras:adjuntar', conOKAsync(async (id) => {
     const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || null
     const elegido = await dialog.showOpenDialog(win, {
-      title: 'Adjuntar factura de compra',
-      properties: ['openFile'],
+      title: 'Agregar hojas de la factura',
+      properties: ['openFile', 'multiSelections'],
       filters: [
         { name: 'Facturas', extensions: ['pdf', 'jpg', 'jpeg', 'png'] },
         { name: 'Todos', extensions: ['*'] }
       ]
     })
     if (elegido.canceled || !elegido.filePaths.length) return { cancelado: true }
-    return facturas.adjuntarFactura(db, id, elegido.filePaths[0])
+    asegurarCarpetaFacturas()
+    const rutas = [...elegido.filePaths].sort((a, b) => path.basename(a).localeCompare(path.basename(b), 'es', { numeric: true }))
+    let compra = null
+    for (const r of rutas) compra = facturas.adjuntarFactura(db, id, r)
+    return compra
   }))
+  const abrirArchivo = async (ruta) => {
+    if (!fs.existsSync(ruta)) throw new Error(`El archivo de factura ya no existe: ${ruta}`)
+    const err = await shell.openPath(ruta)
+    if (err) throw new Error(err)
+    return { ok: true, archivo: ruta }
+  }
   ipcMain.handle('compras:verFactura', conOKAsync(async (id) => {
     const compra = store.obtenerCompra(db, id)
     if (!compra) throw new Error('Compra no encontrada')
     if (!compra.factura_archivo) throw new Error('La compra no tiene factura adjunta')
-    const fs = require('fs')
-    if (!fs.existsSync(compra.factura_archivo)) {
-      throw new Error(`El archivo de factura ya no existe: ${compra.factura_archivo}`)
-    }
-    await shell.openPath(compra.factura_archivo)
-    return { ok: true, archivo: compra.factura_archivo }
+    return abrirArchivo(compra.factura_archivo)
   }))
+  ipcMain.handle('compras:verArchivo', conOKAsync(async (archivoId) => abrirArchivo(facturas.obtenerArchivo(db, archivoId).archivo)))
+  ipcMain.handle('compras:quitarArchivo', conOK((archivoId) => facturas.quitarArchivo(db, archivoId)))
 
   // ---- Reportes ----
   ipcMain.handle('reportes:generar', conOK((f) => store.generarReporte(db, f || {})))
