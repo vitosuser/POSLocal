@@ -5,6 +5,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:">
   <title>VitPos</title>
   <link rel="stylesheet" href="css/app.css">
+  <script src="js/tema.js"></script>
 </head>
 <body>
   <div class="app">
@@ -452,6 +453,13 @@
               <select name="metodo_pago_default">
                 <option>Efectivo</option><option>Débito</option><option>Crédito</option>
                 <option>Transferencia</option><option>QR</option>
+              </select>
+            </label>
+            <label>Apariencia
+              <select name="tema">
+                <option value="claro">Claro</option>
+                <option value="oscuro">Oscuro</option>
+                <option value="sistema">Automático (según el sistema)</option>
               </select>
             </label>
           </div>

@@ -192,6 +192,7 @@ const SETTING_DEFAULTS = {
   simbolo_moneda: '$',
   // Venta
   metodo_pago_default: 'Efectivo',
+  tema: 'claro',
   // Lectora de codigo de barras
   lect_tipo: 'teclado',           // 'teclado' | 'serie'
   lect_serie_puerto: '',

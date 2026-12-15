@@ -403,7 +403,15 @@ async function cargarConfig () {
   const r = await window.api.settings.getAll()
   if (r.ok) App.settings = r.datos
   construirAtajos()
+  aplicarTemaGuardado()
   return App.settings
+}
+
+// ---------- tema claro / oscuro ----------
+
+function aplicarTemaGuardado () {
+  if (typeof aplicarTema !== 'function') return
+  if (App.settings && App.settings.tema) aplicarTema(App.settings.tema)
 }
 
 function construirAtajos () {

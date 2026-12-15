@@ -1319,3 +1319,28 @@ test('venta: codigo desconocido abre alta rapida (nombre + precio) y lo agrega a
     assert.equal(g.categoria, '')
   } finally { dom.window.close() }
 })
+
+test('el tema arranca claro y no hay boton de tema fuera de Configuracion', async () => {
+  const { dom, document, errors } = await cargarApp()
+  try {
+    assert.equal(document.documentElement.getAttribute('data-tema'), 'claro')
+    assert.equal(document.querySelector('#btn-tema'), null)
+    assert.ok(document.querySelector('#seccion-configuracion [name="tema"]'), 'el selector esta en Configuracion')
+    assert.deepEqual(errors, [])
+  } finally { dom.window.close() }
+})
+
+test('el selector de apariencia aplica el tema al instante y acepta "sistema"', async () => {
+  const { dom, document, kw } = await cargarApp()
+  try {
+    const sel = document.querySelector('[name="tema"]')
+    sel.value = 'oscuro'
+    sel.dispatchEvent(new kw.Event('change', { bubbles: true }))
+    assert.equal(document.documentElement.getAttribute('data-tema'), 'oscuro')
+    sel.value = 'sistema'
+    sel.dispatchEvent(new kw.Event('change', { bubbles: true }))
+    // jsdom no tiene matchMedia: sin deteccion cae en claro sin romper
+    assert.equal(document.documentElement.getAttribute('data-tema'), 'claro')
+    assert.equal(kw.aplicarTema('valor-raro'), 'claro', 'un valor invalido vuelve a claro')
+  } finally { dom.window.close() }
+})

@@ -1,7 +1,7 @@
 'use strict'
 
 const CONFIG_CAMPOS = [
-  'nombre_negocio', 'direccion', 'telefono', 'pie_ticket', 'simbolo_moneda', 'metodo_pago_default',
+  'nombre_negocio', 'direccion', 'telefono', 'pie_ticket', 'simbolo_moneda', 'metodo_pago_default', 'tema',
   'lect_tipo',
   'imp_papel', 'imp_tipo_conexion', 'imp_ip', 'imp_puerto_red', 'imp_serie_puerto',
   'imp_serie_baudrate', 'imp_ancho',
@@ -11,6 +11,8 @@ const CONFIG_CAMPOS = [
 ]
 
 function initConfiguracion () {
+  // vista previa inmediata del tema; queda guardado con "Guardar cambios"
+  $('[name="tema"]').addEventListener('change', (e) => { aplicarTema(e.target.value) })
   $('#btn-guardar-config').addEventListener('click', guardarConfig)
   $('#btn-probar-impresora').addEventListener('click', probarImpresora)
   $('#btn-backup-ahora').addEventListener('click', backupAhora)
@@ -194,6 +196,7 @@ function guardarConfig () {
     }
     App.settings = r.datos
     actualizarMarca()
+    aplicarTemaGuardado()
     return r.datos
   })
 }
